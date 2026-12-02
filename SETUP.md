@@ -12,7 +12,7 @@ Do the parts in order. Keep a Notepad open to collect the keys as you go.
 | 5 | Mannequin photo (optional) | 5 min |
 | 6 | Hugging Face account + tokens | 5 min |
 | 7 | Create the Space (cloud hosting) | 5 min |
-| 8 | Upload the code | 15 min (incl. build) |
+| 8 | Connect GitHub to the Space (auto-deploy) | 15 min (incl. build) |
 | 9 | Install on your phone | 2 min |
 
 > ⚠️ Never share the **secret** keys (Supabase secret key, Groq key, Hugging Face tokens) or put them in code. They go only in `.env` (on your laptop) and in the Space **Secrets** (on Hugging Face).
@@ -116,7 +116,7 @@ Without this file, the app shows the clothing collage only, and everything else 
    - Copy the `hf_...` value and save it as `HF_TOKEN`. Also add `HF_TOKEN=hf_...` to your `.env`.
 3. Create a second token:
    - **Token type:** **Write**, name `dulap-deploy`.
-   - Save it as the **deploy token**. It is the password you'll use in Part 8.
+   - Save it as the **deploy token**. In Part 8 you'll give it to GitHub so it can deploy for you.
 
 ---
 
@@ -142,34 +142,33 @@ Without this file, the app shows the clothing collage only, and everything else 
 
 ---
 
-## Part 8 – Upload the code to the Space
+## Part 8 – Connect GitHub to the Space (automatic deploy)
 
-In the VS Code terminal (stop the local server first with **Ctrl+C**), run these commands **one at a time**. Replace **`YOURUSER`** with your Hugging Face username.
+The code lives on GitHub: **https://github.com/brindusacazacu/wardrobe-ai**.
+A GitHub Action (`.github/workflows/deploy-hf.yml`) copies it to your Hugging Face Space after every push, and the Space then rebuilds the app.
 
-```powershell
-cd C:\Users\bc2826\Desktop\dulap-web
-git init -b main
-git lfs install
-git lfs track "*.png" "*.jpg"
-git add .
-git commit -m "Dulap first version"
-git remote add space https://huggingface.co/spaces/YOURUSER/dulap
-git push --force space main
-```
+You only have to tell GitHub **where** to deploy and give it the **key** to do it. This is a one-time setup.
 
-- **Why `git lfs`:** Hugging Face rejects images (icons, mannequin) unless they are stored with Git LFS.
-- **Why `--force`:** the new Space already contains a default README, and this replaces it. That's safe, because the Space is empty.
-- **When asked to log in** (it may be a pop-up window): the username is your HF username, and the password is the **Write** token, not your account password.
-- **If git says "Please tell me who you are",** run these, then repeat the `git commit` line:
-  ```powershell
-  git config --global user.name "Your Name"
-  git config --global user.email "your-email"
-  ```
+1. Open **https://github.com/brindusacazacu/wardrobe-ai/settings/secrets/actions**
+   (or: repo → **Settings** → left menu **Secrets and variables** → **Actions**).
+2. **Secrets** tab → **New repository secret**:
+   - **Name:** `HF_TOKEN`
+   - **Secret:** your Hugging Face **Write** token (`hf_...`, from Part 6)
+   - Click **Add secret**.
+3. **Variables** tab → **New repository variable**:
+   - **Name:** `HF_SPACE`
+   - **Value:** `YOURUSER/dulap` (your Hugging Face username, a slash, then the Space name)
+   - Click **Add variable**.
+4. Start the first deploy: go to the repo's **Actions** tab, click **Deploy to Hugging Face Space** on the left, then **Run workflow** → **Run workflow**.
+   - A green ✓ after about 30 seconds means the code reached Hugging Face.
+   - A red ✗ means something is wrong. Click the run to see the error (usually a wrong token or a typo in `HF_SPACE`).
 
 **Then wait for the build:**
-- Go back to the Space page. It shows **Building**.
+- Open your Space on Hugging Face. It shows **Building**.
 - Click **Logs** to watch. The first build takes about **5–10 minutes**.
 - When it shows **Running**, the app is live.
+
+> Until `HF_SPACE` is set, the workflow is simply skipped. Pushing to GitHub before this setup doesn't cause errors.
 
 ---
 
@@ -192,10 +191,10 @@ After any code change, run:
 ```powershell
 git add .
 git commit -m "describe the change"
-git push space main
+git push
 ```
 
-The Space rebuilds by itself, and your phone gets the new version on the next open.
+This sends the code to GitHub. GitHub then deploys it to Hugging Face automatically (watch it in the repo's **Actions** tab). The Space rebuilds, and your phone gets the new version the next time you open the app.
 
 ---
 
@@ -204,6 +203,7 @@ The Space rebuilds by itself, and your phone gets the new version on the next op
 | Problem | Fix |
 |---|---|
 | The app takes ~1 minute to open | The Space was asleep after 2 days without use. Just wait. |
+| Red ✗ in GitHub **Actions** | Open the run to see the error. Check the `HF_TOKEN` secret (must be a **Write** token) and the `HF_SPACE` variable (`username/dulap`). |
 | "SUPABASE_URL / SUPABASE_KEY are not set" | A secret is missing or misspelled in the Space settings. Fix it, then go to **Settings → Factory reboot**. |
 | Wardrobe errors / "permission denied for table items" | Run the `grant ...` line (last lines of `supabase/schema.sql`) in the Supabase SQL Editor, and make sure you use the `sb_secret_` key. |
 | Supabase errors after a week of no use | The free project paused. Open the Supabase dashboard and click **Resume project**. |
