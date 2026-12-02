@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Dulap · Add clothes</title>
+  <meta name="theme-color" content="#8a5a44">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+<main>
+  <h1>Add clothes</h1>
+  <p class="sub">One item per photo, laid flat or on a hanger, on a plain background works best. The AI tags each one for you.</p>
+  <div class="drop card">
+    <label class="btn primary lg">📷 Take photo<input type="file" accept="image/*" capture="environment" id="camera"></label>
+    <label class="btn lg">🖼️ From gallery<input type="file" accept="image/*" multiple id="gallery"></label>
+  </div>
+  <div id="queue"></div>
+</main>
+<script type="module" src="/static/js/add.js"></script>
+</body>
+</html>

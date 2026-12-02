@@ -1,0 +1,90 @@
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator
+
+Category = Literal["top", "bottom", "dress", "outerwear", "shoes", "legwear", "accessory"]
+STYLES = ("casual", "office", "sport", "elegant")
+CATEGORIES = ("top", "bottom", "dress", "outerwear", "shoes", "legwear", "accessory")
+
+
+class GarmentTags(BaseModel):
+    """What the vision model returns for one garment photo (also the editable item fields)."""
+
+    category: Category = "top"
+    subcategory: str = ""
+    color: str = ""
+    pattern: str = "solid"
+    warmth_level: int = Field(3, ge=1, le=5)
+    styles: list[str] = Field(default_factory=lambda: ["casual"])
+    waterproof: bool = False
+    notes: str = ""
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def _norm_category(cls, v):
+        v = str(v or "").strip().lower()
+        aliases = {
+            "shirt": "top", "t-shirt": "top", "sweater": "top", "blouse": "top", "tops": "top",
+            "pants": "bottom", "trousers": "bottom", "jeans": "bottom", "skirt": "bottom",
+            "shorts": "bottom", "bottoms": "bottom",
+            "jacket": "outerwear", "coat": "outerwear",
+            "shoe": "shoes", "footwear": "shoes", "boots": "shoes", "sneakers": "shoes",
+            "tights": "legwear", "pantyhose": "legwear", "stockings": "legwear", "socks": "legwear",
+            "knee socks": "legwear", "hosiery": "legwear",
+            "accessories": "accessory", "bag": "accessory", "scarf": "accessory", "hat": "accessory",
+        }
+        v = aliases.get(v, v)
+        return v if v in CATEGORIES else "top"
+
+    @field_validator("warmth_level", mode="before")
+    @classmethod
+    def _clamp_warmth(cls, v):
+        try:
+            return max(1, min(5, int(round(float(v)))))
+        except (TypeError, ValueError):
+            return 3
+
+    @field_validator("styles", mode="before")
+    @classmethod
+    def _norm_styles(cls, v):
+        if isinstance(v, str):
+            v = [s.strip() for s in v.split(",")]
+        out = [str(s).strip().lower() for s in (v or []) if str(s).strip().lower() in STYLES]
+        return list(dict.fromkeys(out)) or ["casual"]
+
+
+class ItemCreate(GarmentTags):
+    image_path: str
+    cutout_path: str | None = None
+    wash_after: int = Field(2, ge=1, le=30)
+
+
+class ItemUpdate(BaseModel):
+    category: Category | None = None
+    subcategory: str | None = None
+    color: str | None = None
+    pattern: str | None = None
+    warmth_level: int | None = Field(None, ge=1, le=5)
+    styles: list[str] | None = None
+    waterproof: bool | None = None
+    notes: str | None = None
+    is_clean: bool | None = None
+    wash_after: int | None = Field(None, ge=1, le=30)
+
+
+class Slot(BaseModel):
+    time: str = ""  # "09:00-17:00" or "18:00"
+    activity: str = ""
+
+
+class GenerateRequest(BaseModel):
+    lat: float | None = None
+    lon: float | None = None
+    city: str | None = None
+    slots: list[Slot] = Field(default_factory=list)
+    note: str = ""
+    exclude_item_ids: list[str] = Field(default_factory=list)
+
+
+class LoginRequest(BaseModel):
+    password: str

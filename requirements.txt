@@ -1,0 +1,12 @@
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+pydantic-settings>=2.4
+itsdangerous>=2.2
+httpx>=0.27
+supabase>=2.7,<3
+openai>=1.40
+pillow>=10.4
+pillow-heif>=0.18
+rembg[cpu]>=2.0.59
+gradio_client>=1.3

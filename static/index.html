@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Dulap · Today</title>
+  <meta name="theme-color" content="#8a5a44">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+<main>
+  <h1>Today</h1>
+  <p class="sub" id="date"></p>
+
+  <section class="card">
+    <h2>Where are you?</h2>
+    <div class="row">
+      <button class="btn" id="gps" type="button">📍 My location</button>
+      <form id="cityForm" class="row grow"><input class="grow" id="city" placeholder="or type a city"><button class="btn ghost" type="submit">Go</button></form>
+    </div>
+    <div id="wx" class="hidden" style="margin-top:14px"></div>
+  </section>
+
+  <section class="card">
+    <h2>Your day</h2>
+    <div id="slots"></div>
+    <div class="chips" id="presets" style="margin:6px 0 12px"></div>
+    <input id="note" placeholder="Anything else? e.g. “feeling cold”, “something blue”">
+  </section>
+
+  <button class="btn primary block lg" id="gen">✨ Suggest outfits</button>
+
+  <section id="results" class="hidden" style="margin-top:18px">
+    <div class="row" style="justify-content:space-between;margin-bottom:8px">
+      <h2 style="margin:0">Your outfits</h2>
+      <button class="btn ghost" id="regen">↻ Regenerate</button>
+    </div>
+    <div class="carousel" id="cards"></div>
+    <div class="dots" id="dots"></div>
+  </section>
+</main>
+<script type="module" src="/static/js/today.js"></script>
+</body>
+</html>

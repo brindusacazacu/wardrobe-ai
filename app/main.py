@@ -1,0 +1,404 @@
+from __future__ import annotations
+
+import hmac
+import logging
+import time
+import uuid
+from datetime import date
+from pathlib import Path
+
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from itsdangerous import BadSignature, TimestampSigner
+from postgrest.exceptions import APIError
+
+from . import ai, db, images, laundry, outfits, tryon, weather
+from .config import get_settings
+from .models import GarmentTags, GenerateRequest, ItemCreate, ItemUpdate, LoginRequest
+
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("dulap")
+
+ROOT = Path(__file__).resolve().parent.parent
+STATIC = ROOT / "static"
+COOKIE = "dulap_session"
+MAX_UPLOAD = 20 * 1024 * 1024
+
+app = FastAPI(title="Dulap", docs_url=None, redoc_url=None)
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+# ---------------- auth ----------------
+
+def _signer() -> TimestampSigner:
+    return TimestampSigner(get_settings().secret_key, salt="dulap-login")
+
+
+def _is_authed(request: Request) -> bool:
+    token = request.cookies.get(COOKIE)
+    if not token:
+        return False
+    try:
+        _signer().unsign(token, max_age=get_settings().session_days * 86400)
+        return True
+    except BadSignature:
+        return False
+
+
+PUBLIC_PATHS = {"/login", "/api/login", "/api/health", "/manifest.webmanifest", "/sw.js", "/favicon.ico"}
+
+
+@app.middleware("http")
+async def auth_middleware(request: Request, call_next):
+    path = request.url.path
+    if path in PUBLIC_PATHS or path.startswith("/static/") or _is_authed(request):
+        return await call_next(request)
+    if path.startswith("/api/"):
+        return JSONResponse({"detail": "Not logged in"}, status_code=401)
+    return RedirectResponse("/login")
+
+
+@app.post("/api/login")
+def login(body: LoginRequest, request: Request):
+    if not hmac.compare_digest(body.password.encode(), get_settings().app_password.encode()):
+        time.sleep(1)  # slow down guessing
+        raise HTTPException(401, "Wrong password")
+    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    resp = JSONResponse({"ok": True})
+    resp.set_cookie(
+        COOKIE,
+        _signer().sign("ok").decode(),
+        max_age=get_settings().session_days * 86400,
+        httponly=True,
+        secure=secure,
+        samesite="none" if secure else "lax",  # "none" so it also works inside the HF Spaces iframe
+    )
+    return resp
+
+
+@app.post("/api/logout")
+def logout():
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(COOKIE)
+    return resp
+
+
+# ---------------- errors ----------------
+
+@app.exception_handler(db.DBError)
+def _db_error(_, exc):
+    return JSONResponse({"detail": str(exc)}, status_code=503)
+
+
+@app.exception_handler(APIError)
+def _supabase_error(_, exc):
+    log.error("Supabase error: %s", exc)
+    msg = getattr(exc, "message", None) or str(exc)
+    if "permission denied" in msg:
+        msg += " – run the GRANT line from supabase/schema.sql in the Supabase SQL Editor, and use the sb_secret_ key."
+    return JSONResponse({"detail": f"Database error: {msg}"}, status_code=503)
+
+
+@app.exception_handler(ai.AIError)
+def _ai_error(_, exc):
+    return JSONResponse({"detail": str(exc)}, status_code=502)
+
+
+# ---------------- pages ----------------
+
+def _page(name: str):
+    return FileResponse(STATIC / name, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/")
+def page_today():
+    return _page("index.html")
+
+
+@app.get("/wardrobe")
+def page_wardrobe():
+    return _page("wardrobe.html")
+
+
+@app.get("/add")
+def page_add():
+    return _page("add.html")
+
+
+@app.get("/login")
+def page_login():
+    return _page("login.html")
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+def service_worker():
+    return FileResponse(STATIC / "js" / "sw.js", media_type="application/javascript",
+                        headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/favicon.ico")
+def favicon():
+    return FileResponse(STATIC / "icons" / "icon-192.png", media_type="image/png")
+
+
+@app.get("/api/health")
+def health():
+    s = get_settings()
+    return {
+        "ok": True,
+        "supabase": bool(s.supabase_url and s.supabase_key),
+        "llm": bool(s.llm_api_key),
+        "llm_model": s.llm_text_model,
+        "tryon": bool(Path(s.mannequin_path).exists()),
+        "rembg": s.rembg_enabled,
+    }
+
+
+# ---------------- wardrobe ----------------
+
+def _read_image(file: UploadFile):
+    data = file.file.read(MAX_UPLOAD + 1)
+    if len(data) > MAX_UPLOAD:
+        raise HTTPException(413, "Photo too large (max 20 MB)")
+    try:
+        return images.load_image(data)
+    except Exception:
+        raise HTTPException(400, "Could not read this image format")
+
+
+def _store_photo(img) -> tuple[str, str | None]:
+    """Upload the photo + background-free cut-out under a fresh folder; returns their paths."""
+    base = f"items/{uuid.uuid4()}"
+    image_path = db.upload(f"{base}/photo.jpg", images.to_jpeg(img, max_side=1280), "image/jpeg")
+    cut = images.cutout(img)
+    cutout_path = db.upload(f"{base}/cutout.png", images.to_png(cut), "image/png") if cut else None
+    return image_path, cutout_path
+
+
+@app.post("/api/items/analyze")
+def analyze_item(file: UploadFile = File(...)):
+    img = _read_image(file)
+    warning = None
+    try:
+        tags = ai.tag_garment(images.to_jpeg(img, max_side=1024)).model_dump()
+    except ai.AIError as e:
+        warning = f"AI tagging failed, please fill in the details yourself. ({e})"
+        tags = GarmentTags().model_dump()  # defaults – user fills them in
+
+    image_path, cutout_path = _store_photo(img)
+    urls = db.signed_urls([image_path, cutout_path])
+    return {
+        "tags": tags,
+        "image_path": image_path,
+        "cutout_path": cutout_path,
+        "image_url": urls.get(image_path),
+        "cutout_url": urls.get(cutout_path) or urls.get(image_path),
+        "warning": warning,
+    }
+
+
+@app.post("/api/items")
+def create_item(body: ItemCreate):
+    item = db.insert_item(body.model_dump())
+    return db.with_urls([item])[0]
+
+
+@app.get("/api/items")
+def list_items(category: str | None = None, clean: bool | None = None):
+    return db.with_urls(db.list_items(category, clean))
+
+
+@app.patch("/api/items/{item_id}")
+def update_item(item_id: str, body: ItemUpdate):
+    data = body.model_dump(exclude_none=True)
+    if data.get("is_clean") is True:
+        data["wears_since_wash"] = 0
+    item = db.update_item(item_id, data)
+    if not item:
+        raise HTTPException(404, "Item not found")
+    return db.with_urls([item])[0]
+
+
+@app.delete("/api/items/{item_id}")
+def delete_item(item_id: str):
+    item = db.get_item(item_id)
+    if not item:
+        raise HTTPException(404, "Item not found")
+    db.delete_item(item_id)
+    try:
+        db.remove_files([item.get("image_path"), item.get("cutout_path")])
+    except Exception:
+        log.warning("Could not delete files for %s", item_id)
+    return {"ok": True}
+
+
+@app.post("/api/items/{item_id}/photo")
+def replace_photo(item_id: str, file: UploadFile = File(...)):
+    """Swap an item's photo (and cut-out) but keep all its tags."""
+    item = db.get_item(item_id)
+    if not item:
+        raise HTTPException(404, "Item not found")
+    img = _read_image(file)
+    image_path, cutout_path = _store_photo(img)
+    updated = db.update_item(item_id, {"image_path": image_path, "cutout_path": cutout_path})
+    try:
+        db.remove_files([item.get("image_path"), item.get("cutout_path")])
+    except Exception:
+        log.warning("Could not delete old files for %s", item_id)
+    return db.with_urls([updated])[0]
+
+
+@app.post("/api/items/{item_id}/washed")
+def item_washed(item_id: str):
+    item = db.update_item(item_id, laundry.apply_wash())
+    if not item:
+        raise HTTPException(404, "Item not found")
+    return db.with_urls([item])[0]
+
+
+@app.post("/api/laundry/wash-all")
+def wash_all():
+    return {"washed": db.wash_all()}
+
+
+# ---------------- weather ----------------
+
+@app.get("/api/weather")
+def get_weather(lat: float | None = None, lon: float | None = None, city: str | None = None):
+    try:
+        return weather.get_today(lat, lon, city)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+# ---------------- outfits ----------------
+
+def _enough_items(items: list[dict]) -> str | None:
+    cats = {it["category"] for it in items}
+    if "shoes" not in cats:
+        return "Add at least one clean pair of shoes first."
+    if "dress" not in cats and not {"top", "bottom"} <= cats:
+        return "Add at least one clean top and one clean bottom (or a dress) first."
+    return None
+
+
+@app.post("/api/outfits/generate")
+def generate_outfits(body: GenerateRequest):
+    s = get_settings()
+    try:
+        wx = weather.get_today(body.lat, body.lon, body.city)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+    exclude = set(body.exclude_item_ids)
+    items = [it for it in db.list_items(clean=True) if it["id"] not in exclude]
+    missing = _enough_items(items)
+    if missing:
+        raise HTTPException(400, missing)
+
+    recent = db.recent_worn_item_ids(s.avoid_recent_days)
+    for it in items:
+        it["_recent"] = it["id"] in recent
+
+    slots = []
+    for sl in body.slots:
+        if not (sl.time or sl.activity):
+            continue
+        row = {"time": sl.time, "activity": sl.activity}
+        sw = weather.slot_weather(wx["hours"], sl.time)
+        if sw:
+            row["weather"] = sw
+        slots.append(row)
+
+    compact, by_ref = outfits.build_refs(items)
+    prompt = outfits.build_outfit_prompt(compact, wx, slots, body.note, s.outfits_per_request)
+    raw, history = ai.outfit_chat(prompt)
+    valid, errors = outfits.check_outfits(raw, by_ref)
+
+    if len(valid) < s.outfits_per_request and errors:
+        log.info("Retrying outfit generation: %s", errors)
+        fix = (
+            "Some outfits break the rules: " + " | ".join(errors)
+            + f". Return the complete corrected JSON with {s.outfits_per_request} valid outfits."
+        )
+        try:
+            raw2, _ = ai.outfit_chat("", history + [{"role": "user", "content": fix}])
+            valid2, _ = outfits.check_outfits(raw2, by_ref)
+            if len(valid2) >= len(valid):
+                valid = valid2
+        except ai.AIError:
+            pass
+
+    if not valid:
+        raise HTTPException(502, "The AI could not build a valid outfit. Please try again.")
+
+    summary = wx.get("summary", {})
+    wx_text = (
+        f"{summary.get('temp_min')}–{summary.get('temp_max')}°C, {summary.get('conditions', '')}, "
+        f"rain up to {summary.get('precip_prob_max')}%"
+    )
+    itinerary = "; ".join(f"{sl['time']} {sl['activity']}".strip() for sl in slots)
+    result = []
+    for o in valid:
+        its = outfits.sort_items(o["items"])
+        saved = db.insert_outfit({
+            "date": wx.get("date") or date.today().isoformat(),
+            "name": o["name"],
+            "item_ids": [it["id"] for it in its],
+            "explanation": o["explanation"],
+            "weather_summary": wx_text,
+            "itinerary": itinerary,
+        })
+        for it in its:
+            it.pop("_recent", None)
+        result.append({"id": saved["id"], "name": o["name"], "explanation": o["explanation"],
+                       "items": db.with_urls(its)})
+    return {"weather": wx, "outfits": result}
+
+
+@app.post("/api/outfits/{outfit_id}/wear")
+def wear_outfit(outfit_id: str):
+    outfit = db.get_outfit(outfit_id)
+    if not outfit:
+        raise HTTPException(404, "Outfit not found")
+    if outfit.get("worn"):
+        return {"ok": True, "already": True}
+    db.update_outfit(outfit_id, {"worn": True})
+    to_wash = []
+    for it in db.get_items(outfit.get("item_ids") or []):
+        upd = laundry.apply_wear(it)
+        db.update_item(it["id"], upd)
+        if not upd["is_clean"]:
+            to_wash.append(it.get("subcategory") or it["category"])
+    return {"ok": True, "now_in_laundry": to_wash}
+
+
+@app.post("/api/outfits/{outfit_id}/tryon")
+def tryon_outfit(outfit_id: str):
+    outfit = db.get_outfit(outfit_id)
+    if not outfit:
+        raise HTTPException(404, "Outfit not found")
+    if outfit.get("tryon_path"):
+        return {"url": db.signed_urls([outfit["tryon_path"]]).get(outfit["tryon_path"])}
+
+    items = {it["category"]: it for it in reversed(db.get_items(outfit.get("item_ids") or []))}
+    if "dress" in items:
+        parts = [items["dress"]]
+    else:
+        upper = items.get("outerwear") or items.get("top")
+        parts = [p for p in (upper, items.get("bottom")) if p]
+    try:
+        garments = [images.load_image(db.download(p.get("cutout_path") or p["image_path"])) for p in parts]
+        composite = images.compose_garments(garments)
+        jpeg = tryon.render(composite, "dresses")
+    except tryon.TryOnUnavailable as e:
+        return {"fallback": "collage", "message": str(e)}
+    path = db.upload(f"outfits/{outfit_id}/tryon.jpg", jpeg, "image/jpeg")
+    db.update_outfit(outfit_id, {"tryon_path": path})
+    return {"url": db.signed_urls([path]).get(path)}

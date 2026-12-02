@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Dulap · Wardrobe</title>
+  <meta name="theme-color" content="#8a5a44">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+<main>
+  <div class="row" style="justify-content:space-between">
+    <h1>Wardrobe</h1>
+    <button class="btn ghost" id="washAll">🧺 Laundry done</button>
+  </div>
+  <p class="sub" id="count">Loading…</p>
+  <div class="chips" id="filters" style="margin-bottom:14px"></div>
+  <div class="grid" id="grid"></div>
+  <div class="empty hidden" id="empty">
+    <p>Nothing here yet.</p>
+    <a class="btn primary" href="/add">📷 Add clothes</a>
+  </div>
+</main>
+<script type="module" src="/static/js/wardrobe.js"></script>
+</body>
+</html>

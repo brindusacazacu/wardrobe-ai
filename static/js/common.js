@@ -1,0 +1,127 @@
+// Shared helpers: API calls, toast, bottom nav, item edit form, service worker.
+
+export const CATEGORIES = ["top", "bottom", "dress", "outerwear", "shoes", "legwear", "accessory"];
+export const STYLES = ["casual", "office", "sport", "elegant"];
+export const PATTERNS = ["solid", "striped", "checked", "floral", "print", "other"];
+
+export async function api(path, opts = {}) {
+  const init = { ...opts, headers: { ...(opts.headers || {}) } };
+  if (opts.json !== undefined) {
+    init.body = JSON.stringify(opts.json);
+    init.headers["Content-Type"] = "application/json";
+    init.method = init.method || "POST";
+    delete init.json;
+  }
+  let res;
+  try {
+    res = await fetch(path, init);
+  } catch {
+    throw new Error("No connection. Check your internet and try again.");
+  }
+  if (res.status === 401 && !path.endsWith("/login")) {
+    location.href = "/login";
+    throw new Error("Please log in");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || `Error ${res.status}`);
+  return data;
+}
+
+export function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+export function h(html) {
+  const t = document.createElement("template");
+  t.innerHTML = html.trim();
+  return t.content.firstElementChild;
+}
+
+let toastTimer;
+export function toast(msg, isError = false) {
+  document.querySelector(".toast")?.remove();
+  const el = h(`<div class="toast ${isError ? "err" : ""}" role="status">${esc(msg)}</div>`);
+  document.body.append(el);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.remove(), isError ? 5000 : 2800);
+}
+
+const ICONS = {
+  today: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3l-4 3 2 4 2-1v12h8V9l2 1 2-4-4-3c-.5 1.5-2 2.5-4 2.5S8.5 4.5 8 3z"/></svg>',
+  wardrobe: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M12 3v18M10 11v2M14 11v2"/></svg>',
+  add: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a2 2 0 012-2h2l2-2h6l2 2h2a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+};
+
+export function nav(active) {
+  const link = (href, key, label) =>
+    `<a href="${href}" class="${active === key ? "active" : ""}" aria-label="${label}">${ICONS[key]}<span>${label}</span></a>`;
+  document.body.append(h(`<nav class="tabs">${link("/", "today", "Today")}${link("/wardrobe", "wardrobe", "Wardrobe")}${link("/add", "add", "Add")}</nav>`));
+}
+
+export function registerSW() {
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
+
+/** Editable item form. Returns { el, values() }. */
+export function itemForm(v = {}) {
+  const opt = (list, cur) => list.map((x) => `<option value="${x}" ${x === cur ? "selected" : ""}>${x}</option>`).join("");
+  const styles = v.styles || ["casual"];
+  const el = h(`
+    <div class="form-grid">
+      <label class="field"><span>Category</span><select name="category">${opt(CATEGORIES, v.category || "top")}</select></label>
+      <label class="field"><span>Type</span><input name="subcategory" value="${esc(v.subcategory)}" placeholder="e.g. jeans"></label>
+      <label class="field"><span>Color</span><input name="color" value="${esc(v.color)}" placeholder="e.g. navy"></label>
+      <label class="field"><span>Pattern</span><select name="pattern">${opt(PATTERNS, v.pattern || "solid")}</select></label>
+      <label class="field full"><span>Warmth: <b class="wv">${v.warmth_level || 3}</b> / 5 <span class="muted">(1 summer · 5 winter)</span></span>
+        <input type="range" name="warmth_level" min="1" max="5" value="${v.warmth_level || 3}"></label>
+      <div class="field full"><span class="muted small">Style</span>
+        <div class="chips" style="margin-top:4px">${STYLES.map((s) => `<button type="button" class="chip ${styles.includes(s) ? "on" : ""}" data-style="${s}">${s}</button>`).join("")}</div>
+      </div>
+      <label class="check"><input type="checkbox" name="waterproof" ${v.waterproof ? "checked" : ""}> Waterproof</label>
+      <label class="field"><span>Wash after (wears)</span><input type="number" name="wash_after" min="1" max="30" value="${v.wash_after || 2}"></label>
+      <label class="field full"><span>Notes</span><input name="notes" value="${esc(v.notes)}" placeholder="fabric, fit…"></label>
+    </div>`);
+  el.querySelector("[name=warmth_level]").addEventListener("input", (e) => (el.querySelector(".wv").textContent = e.target.value));
+  el.querySelectorAll("[data-style]").forEach((b) => b.addEventListener("click", () => b.classList.toggle("on")));
+  const values = () => {
+    const f = (n) => el.querySelector(`[name=${n}]`);
+    const st = [...el.querySelectorAll("[data-style].on")].map((b) => b.dataset.style);
+    return {
+      category: f("category").value,
+      subcategory: f("subcategory").value.trim(),
+      color: f("color").value.trim(),
+      pattern: f("pattern").value,
+      warmth_level: Number(f("warmth_level").value),
+      styles: st.length ? st : ["casual"],
+      waterproof: f("waterproof").checked,
+      wash_after: Math.max(1, Number(f("wash_after").value) || 2),
+      notes: f("notes").value.trim(),
+    };
+  };
+  return { el, values };
+}
+
+export function openSheet(content) {
+  const bg = h(`<div class="sheet-bg"><div class="sheet" role="dialog" aria-modal="true"></div></div>`);
+  bg.querySelector(".sheet").append(content);
+  const close = () => bg.remove();
+  bg.addEventListener("click", (e) => { if (e.target === bg) close(); });
+  document.body.append(bg);
+  return close;
+}
+
+/** Downscale a camera photo in the browser before upload (also converts HEIC on iPhone). */
+export async function shrinkImage(file, maxSide = 1600) {
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+    const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(bmp.width * scale);
+    c.height = Math.round(bmp.height * scale);
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.88));
+    return blob || file;
+  } catch {
+    return file; // let the server handle it
+  }
+}

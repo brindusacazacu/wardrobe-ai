@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Dulap · Log in</title>
+  <meta name="theme-color" content="#8a5a44">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+<main class="login-wrap">
+  <h1>Dulap</h1>
+  <p class="sub">Your AI wardrobe. Enter your password.</p>
+  <form id="f" class="card stack">
+    <input type="password" id="pw" placeholder="Password" autocomplete="current-password" required autofocus>
+    <button class="btn primary block lg" id="go">Log in</button>
+  </form>
+</main>
+<script type="module">
+  import { api, toast, registerSW } from "/static/js/common.js";
+  registerSW();
+  document.getElementById("f").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById("go");
+    btn.disabled = true;
+    try {
+      await api("/api/login", { json: { password: document.getElementById("pw").value } });
+      location.href = "/";
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>

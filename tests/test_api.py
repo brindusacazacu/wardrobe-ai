@@ -1,0 +1,154 @@
+"""API tests with Supabase / AI / weather mocked out."""
+
+import os
+
+os.environ.update({"APP_PASSWORD": "pw", "SECRET_KEY": "test", "REMBG_ENABLED": "false"})
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app import ai, db, main, weather  # noqa: E402
+from app.config import get_settings  # noqa: E402
+
+get_settings.cache_clear()
+
+ITEMS = [
+    {"id": "a", "category": "top", "subcategory": "sweater", "color": "grey", "pattern": "solid", "warmth_level": 4,
+     "styles": ["casual"], "waterproof": False, "is_clean": True, "wears_since_wash": 0, "wash_after": 2,
+     "image_path": "items/a/photo.jpg", "cutout_path": "items/a/cutout.png"},
+    {"id": "b", "category": "bottom", "subcategory": "jeans", "color": "blue", "pattern": "solid", "warmth_level": 3,
+     "styles": ["casual"], "waterproof": False, "is_clean": True, "wears_since_wash": 1, "wash_after": 2,
+     "image_path": "items/b/photo.jpg", "cutout_path": None},
+    {"id": "c", "category": "shoes", "subcategory": "boots", "color": "black", "pattern": "solid", "warmth_level": 4,
+     "styles": ["casual"], "waterproof": True, "is_clean": True, "wears_since_wash": 0, "wash_after": 10,
+     "image_path": "items/c/photo.jpg", "cutout_path": None},
+]
+WX = {"lat": 44.4, "lon": 26.1, "label": "Bucharest", "date": "2026-12-02",
+      "hours": [{"hour": h, "temp": 4.0, "feels": 1.0, "precip_prob": 60, "precip": 0.5, "wind": 10, "code": 61, "desc": "light rain"}
+                for h in range(6, 24)],
+      "summary": {"temp_min": 4, "temp_max": 4, "feels_min": 1, "feels_max": 1, "precip_prob_max": 60,
+                  "rain_hours": [], "wind_max": 10, "conditions": "light rain"}}
+
+
+@pytest.fixture
+def client(monkeypatch):
+    updates, outfits_store = {}, {}
+    monkeypatch.setattr(db, "list_items", lambda category=None, clean=None: [dict(i) for i in ITEMS])
+    monkeypatch.setattr(db, "signed_urls", lambda paths: {p: f"https://img/{p}" for p in paths if p})
+    monkeypatch.setattr(db, "recent_worn_item_ids", lambda days: {"a"})
+    monkeypatch.setattr(db, "get_items", lambda ids: [dict(i) for i in ITEMS if i["id"] in ids])
+
+    def insert_outfit(data):
+        oid = f"o{len(outfits_store) + 1}"
+        outfits_store[oid] = {"id": oid, "worn": False, **data}
+        return outfits_store[oid]
+
+    monkeypatch.setattr(db, "insert_outfit", insert_outfit)
+    monkeypatch.setattr(db, "get_outfit", lambda oid: outfits_store.get(oid))
+    monkeypatch.setattr(db, "update_outfit", lambda oid, d: outfits_store[oid].update(d))
+    monkeypatch.setattr(db, "update_item", lambda iid, d: updates.setdefault(iid, d))
+    monkeypatch.setattr(weather, "get_today", lambda lat=None, lon=None, city=None: WX)
+    c = TestClient(main.app)
+    c.updates, c.outfits = updates, outfits_store
+    return c
+
+
+def login(c):
+    r = c.post("/api/login", json={"password": "pw"})
+    assert r.status_code == 200
+
+
+def test_auth_required(client):
+    assert client.get("/api/items").status_code == 401
+    r = client.get("/", follow_redirects=False)
+    assert r.status_code in (302, 307) and r.headers["location"] == "/login"
+    assert client.get("/login").status_code == 200
+    assert client.get("/static/css/app.css").status_code == 200
+    assert client.post("/api/login", json={"password": "nope"}).status_code == 401
+
+
+def test_list_items_has_urls(client):
+    login(client)
+    items = client.get("/api/items").json()
+    assert items[0]["cutout_url"] == "https://img/items/a/cutout.png"
+    assert items[1]["cutout_url"] == "https://img/items/b/photo.jpg"  # falls back to photo
+
+
+def test_generate_with_retry(client, monkeypatch):
+    login(client)
+    calls = []
+
+    def fake_chat(prompt, history=None):
+        calls.append(history)
+        if history is None:
+            assert '"recent": true' in prompt and "office" in prompt and "uuid" not in prompt
+            raw = {"outfits": [{"name": "Bad", "items": ["i1", "i2"], "explanation": "no shoes"}]}
+        else:
+            assert "shoes" in history[-1]["content"]
+            raw = {"outfits": [{"name": "Rainy day", "items": ["i3", "i2", "i1"], "explanation": "boots for rain"}]}
+        return raw, [{"role": "user", "content": prompt}]
+
+    monkeypatch.setattr(ai, "outfit_chat", fake_chat)
+    r = client.post("/api/outfits/generate", json={"lat": 44.4, "lon": 26.1,
+                                                   "slots": [{"time": "09:00-17:00", "activity": "office"}]})
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert len(calls) == 2
+    o = data["outfits"][0]
+    assert o["name"] == "Rainy day"
+    assert [i["category"] for i in o["items"]] == ["top", "bottom", "shoes"]  # sorted
+    assert client.outfits[o["id"]]["item_ids"] == ["a", "b", "c"]
+
+
+def test_wear_updates_laundry(client, monkeypatch):
+    login(client)
+    monkeypatch.setattr(ai, "outfit_chat", lambda p, history=None: (
+        {"outfits": [{"name": "X", "items": ["i1", "i2", "i3"], "explanation": ""}]}, []))
+    oid = client.post("/api/outfits/generate", json={"city": "Bucharest"}).json()["outfits"][0]["id"]
+    r = client.post(f"/api/outfits/{oid}/wear").json()
+    assert r["now_in_laundry"] == ["jeans"]  # jeans had 1 wear, wash_after 2
+    assert client.updates["a"] == {"wears_since_wash": 1, "is_clean": True}
+    assert client.outfits[oid]["worn"] is True
+    assert client.post(f"/api/outfits/{oid}/wear").json()["already"] is True
+
+
+def test_generate_needs_shoes(client, monkeypatch):
+    login(client)
+    monkeypatch.setattr(db, "list_items", lambda category=None, clean=None: [dict(i) for i in ITEMS[:2]])
+    r = client.post("/api/outfits/generate", json={"city": "X"})
+    assert r.status_code == 400 and "shoes" in r.json()["detail"]
+
+
+def test_tryon_falls_back_without_mannequin(client, monkeypatch, tmp_path):
+    login(client)
+    monkeypatch.setattr(ai, "outfit_chat", lambda p, history=None: (
+        {"outfits": [{"name": "X", "items": ["i1", "i2", "i3"], "explanation": ""}]}, []))
+    oid = client.post("/api/outfits/generate", json={"city": "X"}).json()["outfits"][0]["id"]
+
+    from io import BytesIO
+    from PIL import Image
+    buf = BytesIO()
+    Image.new("RGB", (50, 80), "red").save(buf, "PNG")
+    monkeypatch.setattr(db, "download", lambda p: buf.getvalue())
+    monkeypatch.setattr(get_settings(), "mannequin_path", str(tmp_path / "missing.png"))
+    r = client.post(f"/api/outfits/{oid}/tryon").json()
+    assert r["fallback"] == "collage" and "mannequin" in r["message"].lower()
+
+
+def test_replace_photo_keeps_tags(client, monkeypatch):
+    login(client)
+    from io import BytesIO
+    from PIL import Image
+    buf = BytesIO()
+    Image.new("RGB", (60, 80), "blue").save(buf, "JPEG")
+    uploaded, removed = [], []
+    monkeypatch.setattr(db, "get_item", lambda iid: dict(ITEMS[0]))
+    monkeypatch.setattr(db, "upload", lambda path, data, ct: uploaded.append(path) or path)
+    monkeypatch.setattr(db, "remove_files", lambda paths: removed.extend(paths))
+    monkeypatch.setattr(db, "update_item", lambda iid, d: {**ITEMS[0], **d})
+    r = client.post("/api/items/a/photo", files={"file": ("p.jpg", buf.getvalue(), "image/jpeg")})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["image_path"] == uploaded[0] and body["image_path"] != ITEMS[0]["image_path"]
+    assert body["subcategory"] == "sweater"  # tags untouched
+    assert removed == ["items/a/photo.jpg", "items/a/cutout.png"]

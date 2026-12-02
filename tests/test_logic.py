@@ -1,0 +1,151 @@
+import json
+
+from app import laundry, outfits, weather
+from app.ai import parse_json
+from app.models import GarmentTags
+
+
+def item(i, cat, **kw):
+    return {"id": f"uuid-{i}", "category": cat, "subcategory": kw.get("sub", cat), "color": "navy",
+            "pattern": "solid", "warmth_level": kw.get("warmth", 3), "styles": ["casual"],
+            "waterproof": kw.get("waterproof", False), "_recent": kw.get("recent", False)}
+
+
+WARDROBE = [item(1, "top"), item(2, "top"), item(3, "bottom"), item(4, "shoes"),
+            item(5, "outerwear", waterproof=True), item(6, "dress"), item(7, "accessory", recent=True)]
+
+
+# ---------- laundry ----------
+
+def test_wear_marks_dirty_at_threshold():
+    assert laundry.apply_wear({"wears_since_wash": 0, "wash_after": 2}) == {"wears_since_wash": 1, "is_clean": True}
+    assert laundry.apply_wear({"wears_since_wash": 1, "wash_after": 2}) == {"wears_since_wash": 2, "is_clean": False}
+    assert laundry.apply_wear({"wears_since_wash": None, "wash_after": 1})["is_clean"] is False
+
+
+def test_wash_resets():
+    assert laundry.apply_wash() == {"wears_since_wash": 0, "is_clean": True}
+
+
+# ---------- outfit refs / validation ----------
+
+def test_build_refs_short_ids_and_flags():
+    compact, by_ref = outfits.build_refs(WARDROBE)
+    assert [c["ref"] for c in compact] == [f"i{n}" for n in range(1, 8)]
+    assert by_ref["i3"]["id"] == "uuid-3"
+    assert compact[4]["waterproof"] is True and "waterproof" not in compact[0]
+    assert compact[6]["recent"] is True
+    assert "id" not in compact[0]  # UUIDs never sent to the model
+
+
+def test_validate_ok_combinations():
+    _, by_ref = outfits.build_refs(WARDROBE)
+    assert outfits.validate_outfit(["i1", "i3", "i4"], by_ref) == []
+    assert outfits.validate_outfit(["i1", "i2", "i3", "i4", "i5", "i7"], by_ref) == []  # layered top + coat
+    assert outfits.validate_outfit(["i6", "i4"], by_ref) == []  # dress + shoes
+
+
+def test_validate_rejects_bad_outfits():
+    _, by_ref = outfits.build_refs(WARDROBE)
+    assert any("shoes" in p for p in outfits.validate_outfit(["i1", "i3"], by_ref))
+    assert any("top + bottom" in p for p in outfits.validate_outfit(["i1", "i4"], by_ref))
+    assert any("unknown" in p for p in outfits.validate_outfit(["i1", "i3", "i4", "i99"], by_ref))
+    assert any("twice" in p for p in outfits.validate_outfit(["i1", "i1", "i3", "i4"], by_ref))
+
+
+def test_check_outfits_splits_valid_and_errors():
+    _, by_ref = outfits.build_refs(WARDROBE)
+    raw = {"outfits": [
+        {"name": "A", "items": ["i1", "i3", "i4"], "explanation": "ok"},
+        {"name": "B", "items": ["i1", "i3"], "explanation": "no shoes"},
+        {"name": "C", "items": ["i3", "i1", "i4"], "explanation": "duplicate of A"},
+        {"name": "D", "items": ["i6", "i4", "i5"], "explanation": "dress"},
+    ]}
+    valid, errors = outfits.check_outfits(raw, by_ref)
+    assert [v["name"] for v in valid] == ["A", "D"]
+    assert valid[0]["items"][0]["id"] == "uuid-1"
+    assert len(errors) == 2 and "duplicate" in errors[1]
+
+
+def test_check_outfits_bad_shape():
+    valid, errors = outfits.check_outfits({"foo": 1}, {})
+    assert valid == [] and errors
+
+
+def test_prompt_contains_context_but_not_uuids():
+    compact, _ = outfits.build_refs(WARDROBE)
+    wx = {"label": "Bucharest", "date": "2026-12-02", "summary": {"temp_min": 2, "temp_max": 9},
+          "hours": [{"hour": h, "temp": 5, "feels": 3, "precip_prob": 50, "desc": "rain"} for h in range(6, 24)]}
+    p = outfits.build_outfit_prompt(compact, wx, [{"time": "09:00-17:00", "activity": "office"}], "feeling cold", 3)
+    assert "Bucharest" in p and "office" in p and "feeling cold" in p and "Create 3" in p
+    assert "uuid-" not in p
+
+
+def test_sort_items_order():
+    out = outfits.sort_items([item(1, "shoes"), item(2, "top"), item(3, "outerwear"), item(4, "bottom")])
+    assert [i["category"] for i in out] == ["outerwear", "top", "bottom", "shoes"]
+
+
+# ---------- weather ----------
+
+FORECAST = {
+    "hourly": {
+        "time": [f"2026-12-02T{h:02d}:00" for h in range(24)] + [f"2026-12-03T{h:02d}:00" for h in range(24)],
+        "temperature_2m": [float(h) for h in range(24)] * 2,
+        "apparent_temperature": [float(h) - 2 for h in range(24)] * 2,
+        "precipitation_probability": [80 if 17 <= h <= 19 else 10 for h in range(24)] * 2,
+        "precipitation": [0.0] * 48,
+        "weather_code": [61 if 17 <= h <= 19 else 2 for h in range(24)] * 2,
+        "wind_speed_10m": [10.0] * 48,
+    }
+}
+
+
+def test_today_hours_filters_day_and_window():
+    rows = weather.today_hours(FORECAST)
+    assert rows[0]["hour"] == 6 and rows[-1]["hour"] == 23 and len(rows) == 18
+    assert rows[12]["desc"] == "light rain" and rows[0]["desc"] == "partly cloudy"
+
+
+def test_summarize():
+    s = weather.summarize(weather.today_hours(FORECAST))
+    assert s["temp_min"] == 6 and s["temp_max"] == 23 and s["feels_min"] == 4
+    assert s["precip_prob_max"] == 80 and s["rain_hours"] == [17, 18, 19]
+
+
+def test_parse_slot_hours():
+    assert weather.parse_slot_hours("09:00-17:00") == (9, 17)
+    assert weather.parse_slot_hours("18:30") == (18, 20)
+    assert weather.parse_slot_hours("all day") is None
+    assert weather.parse_slot_hours("22-02") == (22, 22)
+
+
+def test_slot_weather():
+    rows = weather.today_hours(FORECAST)
+    sw = weather.slot_weather(rows, "17:00-19:00")
+    assert sw["temp_min"] == 17 and sw["precip_prob_max"] == 80
+
+
+# ---------- AI parsing ----------
+
+def test_parse_json_tolerates_fences():
+    assert parse_json('```json\n{"a": 1}\n```') == {"a": 1}
+    assert parse_json('Here you go: {"outfits": []} hope it helps') == {"outfits": []}
+
+
+def test_garment_tags_normalises_model_output():
+    t = GarmentTags.model_validate({"category": "Jeans", "warmth_level": "4.4", "styles": "Office, party", "waterproof": False})
+    assert t.category == "bottom" and t.warmth_level == 4 and t.styles == ["office"]
+    t2 = GarmentTags.model_validate({"category": "spaceship", "warmth_level": 9, "styles": []})
+    assert t2.category == "top" and t2.warmth_level == 5 and t2.styles == ["casual"]
+    json.dumps(t2.model_dump())
+
+
+def test_legwear_rules():
+    w = WARDROBE + [item(8, "legwear", sub="tights"), item(9, "legwear", sub="knee socks")]
+    _, by_ref = outfits.build_refs(w)
+    assert outfits.validate_outfit(["i6", "i8", "i4"], by_ref) == []  # dress + tights + shoes
+    assert any("legwear" in p for p in outfits.validate_outfit(["i6", "i8", "i9", "i4"], by_ref))
+    order = [i["category"] for i in outfits.sort_items([item(1, "shoes"), item(2, "legwear"), item(3, "bottom")])]
+    assert order == ["bottom", "legwear", "shoes"]
+    assert GarmentTags.model_validate({"category": "Pantyhose"}).category == "legwear"
