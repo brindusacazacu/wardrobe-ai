@@ -9,4 +9,4 @@ openai>=1.40
 pillow>=10.4
 pillow-heif>=0.18
 rembg[cpu]>=2.0.59
-gradio_client>=1.3
+gradio_client>=2.0,<3

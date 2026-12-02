@@ -152,3 +152,23 @@ def test_replace_photo_keeps_tags(client, monkeypatch):
     assert body["image_path"] == uploaded[0] and body["image_path"] != ITEMS[0]["image_path"]
     assert body["subcategory"] == "sweater"  # tags untouched
     assert removed == ["items/a/photo.jpg", "items/a/cutout.png"]
+
+
+def test_tryon_partial_result_not_cached(client, monkeypatch):
+    login(client)
+    monkeypatch.setattr(ai, "outfit_chat", lambda p, history=None: (
+        {"outfits": [{"name": "X", "items": ["i1", "i2", "i3"], "explanation": ""}]}, []))
+    oid = client.post("/api/outfits/generate", json={"city": "X"}).json()["outfits"][0]["id"]
+    from io import BytesIO
+    from PIL import Image
+    buf = BytesIO()
+    Image.new("RGB", (50, 80), "red").save(buf, "PNG")
+    monkeypatch.setattr(db, "download", lambda p: buf.getvalue())
+    monkeypatch.setattr(db, "upload", lambda path, data, ct: path)
+    from app import tryon
+    seen = []
+    monkeypatch.setattr(tryon, "render", lambda steps: seen.append([k for _, k in steps]) or (b"jpg", "Only partly dressed: quota"))
+    r = client.post(f"/api/outfits/{oid}/tryon").json()
+    assert seen == [["upper_body", "lower_body"]]
+    assert r["message"].startswith("Only partly") and r["url"]
+    assert not client.outfits[oid].get("tryon_path")  # not cached -> can retry

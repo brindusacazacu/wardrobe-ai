@@ -81,19 +81,3 @@ def cutout(img: Image.Image, max_side: int = 768) -> Image.Image | None:
     except Exception:
         log.exception("Background removal failed; keeping original")
         return None
-
-
-def compose_garments(images: list[Image.Image], size: tuple[int, int] = (768, 1024)) -> Image.Image:
-    """Stack garment images vertically (top above bottom) on white, for a full-body try-on."""
-    w, h = size
-    canvas = Image.new("RGB", size, "white")
-    if not images:
-        return canvas
-    slot_h = h // len(images)
-    for i, g in enumerate(images):
-        g = g.convert("RGBA")
-        g.thumbnail((int(w * 0.9), int(slot_h * 0.95)), Image.LANCZOS)
-        x = (w - g.width) // 2
-        y = i * slot_h + (slot_h - g.height) // 2
-        canvas.paste(g, (x, y), g)
-    return canvas

@@ -389,16 +389,19 @@ def tryon_outfit(outfit_id: str):
 
     items = {it["category"]: it for it in reversed(db.get_items(outfit.get("item_ids") or []))}
     if "dress" in items:
-        parts = [items["dress"]]
+        plan = [(items["dress"], "dresses")]
     else:
-        upper = items.get("outerwear") or items.get("top")
-        parts = [p for p in (upper, items.get("bottom")) if p]
+        plan = [(items.get("top"), "upper_body"), (items.get("bottom"), "lower_body")]
+    plan = [(p, kind) for p, kind in plan if p]
+
+    def photo(p):
+        return images.load_image(db.download(p.get("cutout_path") or p["image_path"]))
+
     try:
-        garments = [images.load_image(db.download(p.get("cutout_path") or p["image_path"])) for p in parts]
-        composite = images.compose_garments(garments)
-        jpeg = tryon.render(composite, "dresses")
+        jpeg, note = tryon.render([(photo(p), kind) for p, kind in plan])
     except tryon.TryOnUnavailable as e:
         return {"fallback": "collage", "message": str(e)}
     path = db.upload(f"outfits/{outfit_id}/tryon.jpg", jpeg, "image/jpeg")
-    db.update_outfit(outfit_id, {"tryon_path": path})
-    return {"url": db.signed_urls([path]).get(path)}
+    if not note:  # only cache complete renders, so a partial one can be retried later
+        db.update_outfit(outfit_id, {"tryon_path": path})
+    return {"url": db.signed_urls([path]).get(path), "message": note}

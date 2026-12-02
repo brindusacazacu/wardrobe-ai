@@ -184,7 +184,11 @@ function renderOutfits(outfits) {
       tryBtn.innerHTML = `<div class="spinner"></div> Rendering (≤2 min)`;
       try {
         const r = await api(`/api/outfits/${o.id}/tryon`, { method: "POST" });
-        if (r.url) {
+        if (r.url && r.message) { // partial render: show it, but allow another try later
+          visual.innerHTML = `<img class="tryon-img" src="${esc(r.url)}" alt="Outfit partly on mannequin">`;
+          toast(r.message, true);
+          tryBtn.textContent = "🧍 Try again";
+        } else if (r.url) {
           o.tryon_url = r.url;
           store.set("outfits:" + today, outfits);
           showingTryon = true;
