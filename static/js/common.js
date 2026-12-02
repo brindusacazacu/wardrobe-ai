@@ -3,6 +3,9 @@
 export const CATEGORIES = ["top", "bottom", "dress", "outerwear", "shoes", "legwear", "accessory"];
 export const STYLES = ["casual", "office", "sport", "elegant"];
 export const PATTERNS = ["solid", "striped", "checked", "floral", "print", "other"];
+// wears before washing, by category (shoes & coats are rarely washed)
+export const WASH_AFTER = { shoes: 15, outerwear: 10, accessory: 20, legwear: 1 };
+export const washAfterFor = (cat) => WASH_AFTER[cat] ?? 2;
 
 export async function api(path, opts = {}) {
   const init = { ...opts, headers: { ...(opts.headers || {}) } };
@@ -23,7 +26,13 @@ export async function api(path, opts = {}) {
     throw new Error("Please log in");
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || `Error ${res.status}`);
+  if (!res.ok) {
+    if (!data.detail && [502, 503, 504].includes(res.status)) {
+      // came from the hosting platform, not the app: server restarting (new version) or waking up
+      throw new Error("The server is restarting or waking up. Wait a few seconds, then tap Retry.");
+    }
+    throw new Error(data.detail || `Error ${res.status}`);
+  }
   return data;
 }
 
@@ -78,11 +87,17 @@ export function itemForm(v = {}) {
         <div class="chips" style="margin-top:4px">${STYLES.map((s) => `<button type="button" class="chip ${styles.includes(s) ? "on" : ""}" data-style="${s}">${s}</button>`).join("")}</div>
       </div>
       <label class="check"><input type="checkbox" name="waterproof" ${v.waterproof ? "checked" : ""}> Waterproof</label>
-      <label class="field"><span>Wash after (wears)</span><input type="number" name="wash_after" min="1" max="30" value="${v.wash_after || 2}"></label>
+      <label class="field"><span>Wash after (wears)</span><input type="number" name="wash_after" min="1" max="30" value="${v.wash_after || washAfterFor(v.category || "top")}"></label>
       <label class="field full"><span>Notes</span><input name="notes" value="${esc(v.notes)}" placeholder="fabric, fit…"></label>
     </div>`);
   el.querySelector("[name=warmth_level]").addEventListener("input", (e) => (el.querySelector(".wv").textContent = e.target.value));
   el.querySelectorAll("[data-style]").forEach((b) => b.addEventListener("click", () => b.classList.toggle("on")));
+  // when the category changes, update "wash after" too – unless it was set by hand
+  const cat = el.querySelector("[name=category]");
+  const wash = el.querySelector("[name=wash_after]");
+  let washTouched = false;
+  wash.addEventListener("input", () => (washTouched = true));
+  cat.addEventListener("change", () => { if (!washTouched) wash.value = washAfterFor(cat.value); });
   const values = () => {
     const f = (n) => el.querySelector(`[name=${n}]`);
     const st = [...el.querySelectorAll("[data-style].on")].map((b) => b.dataset.style);

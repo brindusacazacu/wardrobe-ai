@@ -70,6 +70,9 @@ input, select, textarea {
   outline: none;
 }
 input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+/* sliders: no text-box padding/border (it kept the thumb from reaching the ends), brand colour */
+input[type=range] { padding: 0; border: 0; background: transparent; height: 32px; accent-color: var(--accent); margin: 4px 0 0; }
+input[type=checkbox] { accent-color: var(--accent); }
 label.field { display: block; font-size: .85rem; color: var(--muted); }
 label.field > span { display: block; margin-bottom: 4px; }
 

@@ -202,3 +202,9 @@ def test_rate_limit_wait_parsing():
     assert rate_limit_wait("Please try again in 7.5s. Need more") == 7.5
     assert rate_limit_wait("try again in 1m2.5s") == 62.5
     assert rate_limit_wait("something else") is None
+
+
+def test_default_wash_after():
+    from app.models import default_wash_after
+    assert default_wash_after("shoes") == 15 and default_wash_after("outerwear") == 10
+    assert default_wash_after("top") == 2 and default_wash_after("legwear") == 1

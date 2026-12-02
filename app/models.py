@@ -7,6 +7,14 @@ STYLES = ("casual", "office", "sport", "elegant")
 CATEGORIES = ("top", "bottom", "dress", "outerwear", "shoes", "legwear", "accessory")
 
 
+WASH_AFTER_DEFAULTS = {"shoes": 15, "outerwear": 10, "accessory": 20, "legwear": 1}
+
+
+def default_wash_after(category: str) -> int:
+    """How many wears before an item goes to the laundry, by category (editable per item)."""
+    return WASH_AFTER_DEFAULTS.get(category, 2)
+
+
 class GarmentTags(BaseModel):
     """What the vision model returns for one garment photo (also the editable item fields)."""
 

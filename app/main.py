@@ -15,7 +15,7 @@ from postgrest.exceptions import APIError
 
 from . import ai, db, images, laundry, outfits, tryon, weather
 from .config import get_settings
-from .models import GarmentTags, GenerateRequest, ItemCreate, ItemUpdate, LoginRequest
+from .models import GarmentTags, GenerateRequest, ItemCreate, ItemUpdate, LoginRequest, default_wash_after
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("dulap")
@@ -161,7 +161,18 @@ def health():
         "llm_model": s.llm_text_model,
         "tryon": bool(Path(s.mannequin_path).exists()),
         "rembg": s.rembg_enabled,
+        "memory_mb": _memory_mb(),
     }
+
+
+def _memory_mb() -> dict | None:
+    """Current and peak memory of this process (Linux only), to watch the 512 MB limit."""
+    try:
+        status = Path("/proc/self/status").read_text()
+    except OSError:
+        return None
+    vals = dict(line.split(":", 1) for line in status.splitlines() if line.startswith(("VmRSS", "VmHWM")))
+    return {k: round(int(v.split()[0]) / 1024) for k, v in vals.items()}
 
 
 # ---------------- wardrobe ----------------
@@ -194,6 +205,7 @@ def analyze_item(file: UploadFile = File(...)):
     except ai.AIError as e:
         warning = f"AI tagging failed, please fill in the details yourself. ({e})"
         tags = GarmentTags().model_dump()  # defaults – user fills them in
+    tags["wash_after"] = default_wash_after(tags["category"])
 
     image_path, cutout_path = _store_photo(img)
     urls = db.signed_urls([image_path, cutout_path])
