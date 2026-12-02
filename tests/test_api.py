@@ -172,3 +172,12 @@ def test_tryon_partial_result_not_cached(client, monkeypatch):
     assert seen == [["upper_body", "lower_body"]]
     assert r["message"].startswith("Only partly") and r["url"]
     assert not client.outfits[oid].get("tryon_path")  # not cached -> can retry
+
+
+def test_item_update_accepts_never(client, monkeypatch):
+    login(client)
+    seen = {}
+    monkeypatch.setattr(db, "update_item", lambda iid, d: seen.update(d) or {**ITEMS[0], **d})
+    assert client.patch("/api/items/a", json={"wash_after": 0}).status_code == 200
+    assert seen["wash_after"] == 0
+    assert client.patch("/api/items/a", json={"wash_after": -1}).status_code == 422

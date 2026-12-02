@@ -5,7 +5,7 @@ export const STYLES = ["casual", "office", "sport", "elegant"];
 export const PATTERNS = ["solid", "striped", "checked", "floral", "print", "other"];
 // wears before washing, by category (shoes & coats are rarely washed)
 export const WASH_AFTER = { shoes: 15, outerwear: 10, accessory: 20, legwear: 1 };
-export const washAfterFor = (cat) => WASH_AFTER[cat] ?? 2;
+export const washAfterFor = (cat) => WASH_AFTER[cat] ?? 2; // 0 = never
 
 export async function api(path, opts = {}) {
   const init = { ...opts, headers: { ...(opts.headers || {}) } };
@@ -87,7 +87,9 @@ export function itemForm(v = {}) {
         <div class="chips" style="margin-top:4px">${STYLES.map((s) => `<button type="button" class="chip ${styles.includes(s) ? "on" : ""}" data-style="${s}">${s}</button>`).join("")}</div>
       </div>
       <label class="check"><input type="checkbox" name="waterproof" ${v.waterproof ? "checked" : ""}> Waterproof</label>
-      <label class="field"><span>Wash after (wears)</span><input type="number" name="wash_after" min="1" max="30" value="${v.wash_after || washAfterFor(v.category || "top")}"></label>
+      <div class="field"><span>Wash after (wears)</span>
+        <div class="row"><input type="number" name="wash_after" min="1" max="30" class="grow" inputmode="numeric">
+          <label class="check small"><input type="checkbox" name="wash_never"> Never</label></div></div>
       <label class="field full"><span>Notes</span><input name="notes" value="${esc(v.notes)}" placeholder="fabric, fit…"></label>
     </div>`);
   el.querySelector("[name=warmth_level]").addEventListener("input", (e) => (el.querySelector(".wv").textContent = e.target.value));
@@ -95,9 +97,21 @@ export function itemForm(v = {}) {
   // when the category changes, update "wash after" too – unless it was set by hand
   const cat = el.querySelector("[name=category]");
   const wash = el.querySelector("[name=wash_after]");
+  const never = el.querySelector("[name=wash_never]");
+  const setWash = (n) => {
+    never.checked = n === 0;
+    wash.disabled = n === 0;
+    wash.value = n === 0 ? "" : n;
+    wash.placeholder = n === 0 ? "never" : "";
+  };
+  setWash(v.wash_after ?? washAfterFor(v.category || "top"));
   let washTouched = false;
   wash.addEventListener("input", () => (washTouched = true));
-  cat.addEventListener("change", () => { if (!washTouched) wash.value = washAfterFor(cat.value); });
+  never.addEventListener("change", () => {
+    washTouched = true;
+    setWash(never.checked ? 0 : (washAfterFor(cat.value) || 2));
+  });
+  cat.addEventListener("change", () => { if (!washTouched) setWash(washAfterFor(cat.value)); });
   const values = () => {
     const f = (n) => el.querySelector(`[name=${n}]`);
     const st = [...el.querySelectorAll("[data-style].on")].map((b) => b.dataset.style);
@@ -109,7 +123,7 @@ export function itemForm(v = {}) {
       warmth_level: Number(f("warmth_level").value),
       styles: st.length ? st : ["casual"],
       waterproof: f("waterproof").checked,
-      wash_after: Math.max(1, Number(f("wash_after").value) || 2),
+      wash_after: f("wash_never").checked ? 0 : Math.min(30, Math.max(1, Number(f("wash_after").value) || 2)),
       notes: f("notes").value.trim(),
     };
   };

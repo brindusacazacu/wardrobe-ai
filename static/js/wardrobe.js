@@ -51,7 +51,7 @@ function edit(it) {
     </div>
     <img class="sheet-img" src="${esc(it.cutout_url)}" alt="">
     <div class="row" style="justify-content:space-between">
-      <span class="muted small">Worn ${it.wears_since_wash} time(s) since last wash</span>
+      <span class="muted small">${it.wash_after === 0 ? `Worn ${it.wears_since_wash} time(s) · never needs washing` : `Worn ${it.wears_since_wash} time(s) since last wash`}</span>
       <label class="btn ghost photo-btn" style="position:relative;overflow:hidden">📷 Replace photo
         <input type="file" accept="image/*" style="position:absolute;inset:0;opacity:0;cursor:pointer"></label>
     </div>

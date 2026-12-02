@@ -64,7 +64,7 @@ class GarmentTags(BaseModel):
 class ItemCreate(GarmentTags):
     image_path: str
     cutout_path: str | None = None
-    wash_after: int = Field(2, ge=1, le=30)
+    wash_after: int = Field(2, ge=0, le=30)  # 0 = never goes to the laundry
 
 
 class ItemUpdate(BaseModel):
@@ -77,7 +77,7 @@ class ItemUpdate(BaseModel):
     waterproof: bool | None = None
     notes: str | None = None
     is_clean: bool | None = None
-    wash_after: int | None = Field(None, ge=1, le=30)
+    wash_after: int | None = Field(None, ge=0, le=30)  # 0 = never
 
 
 class Slot(BaseModel):
