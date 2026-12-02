@@ -213,3 +213,8 @@ def test_default_wash_after():
 def test_wash_never_stays_clean():
     out = laundry.apply_wear({"wears_since_wash": 41, "wash_after": 0})
     assert out == {"wears_since_wash": 42, "is_clean": True}
+
+
+def test_accessories_default_never():
+    from app.models import default_wash_after
+    assert default_wash_after("accessory") == 0

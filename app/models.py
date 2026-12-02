@@ -7,7 +7,7 @@ STYLES = ("casual", "office", "sport", "elegant")
 CATEGORIES = ("top", "bottom", "dress", "outerwear", "shoes", "legwear", "accessory")
 
 
-WASH_AFTER_DEFAULTS = {"shoes": 15, "outerwear": 10, "accessory": 20, "legwear": 1}
+WASH_AFTER_DEFAULTS = {"shoes": 15, "outerwear": 10, "accessory": 0, "legwear": 1}  # 0 = never
 
 
 def default_wash_after(category: str) -> int:

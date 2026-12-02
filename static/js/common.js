@@ -4,7 +4,7 @@ export const CATEGORIES = ["top", "bottom", "dress", "outerwear", "shoes", "legw
 export const STYLES = ["casual", "office", "sport", "elegant"];
 export const PATTERNS = ["solid", "striped", "checked", "floral", "print", "other"];
 // wears before washing, by category (shoes & coats are rarely washed)
-export const WASH_AFTER = { shoes: 15, outerwear: 10, accessory: 20, legwear: 1 };
+export const WASH_AFTER = { shoes: 15, outerwear: 10, accessory: 0, legwear: 1 }; // 0 = never
 export const washAfterFor = (cat) => WASH_AFTER[cat] ?? 2; // 0 = never
 
 export async function api(path, opts = {}) {
