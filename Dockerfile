@@ -1,23 +1,26 @@
-# Hugging Face Spaces (Docker SDK). Also works on Render/Koyeb (set PORT accordingly).
+# Runs on Render (free plan, 512 MB RAM) and any other Docker host.
+# Render sets $PORT; locally it defaults to 7860.
 FROM python:3.11-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends libglib2.0-0 libgl1 \
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
-# HF Spaces runs the container as user 1000
 RUN useradd -m -u 1000 user
 USER user
 ENV HOME=/home/user \
     PATH=/home/user/.local/bin:$PATH \
-    U2NET_HOME=/home/user/.u2net \
-    PYTHONUNBUFFERED=1
+    MODEL_DIR=/home/user/models \
+    PYTHONUNBUFFERED=1 \
+    MALLOC_ARENA_MAX=2
 
 WORKDIR /home/user/app
 COPY --chown=user requirements.txt .
 RUN pip install --no-cache-dir --user -r requirements.txt
 
-# Download the background-removal model at build time (not on the first upload)
-RUN python -c "from rembg import new_session; new_session('u2net')"
+# Background-removal model (43 MB), downloaded at build time so the first upload is fast.
+ARG REMBG_MODEL=silueta
+RUN python -c "import os, urllib.request; d=os.environ['MODEL_DIR']; os.makedirs(d, exist_ok=True); \
+urllib.request.urlretrieve('https://github.com/danielgatis/rembg/releases/download/v0.0.0/${REMBG_MODEL}.onnx', d + '/${REMBG_MODEL}.onnx')"
 
 COPY --chown=user . .
 

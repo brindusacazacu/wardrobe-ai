@@ -1,6 +1,8 @@
 .env
 .venv
 .git
+.github
+render.yaml
 __pycache__
 .pytest_cache
 tests

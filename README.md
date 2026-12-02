@@ -1,22 +1,12 @@
----
-title: Dulap
-emoji: 👗
-colorFrom: yellow
-colorTo: red
-sdk: docker
-app_port: 7860
-pinned: false
----
-
 # Dulap – AI outfit planner
 
 A phone web app (PWA) that suggests what to wear each day, using photos of your own clothes, the weather forecast and your plans for the day.
 
-- **Add**: photograph a garment. The background is removed (rembg) and the AI fills in category, color, warmth, style and whether it's waterproof.
+- **Add**: photograph a garment. The background is removed (U2-Net/silueta) and the AI fills in category, color, warmth, style and whether it's waterproof.
 - **Today**: GPS or a city name gives the hourly forecast (Open-Meteo). You list your activities, and the AI suggests 3 outfits from your clean clothes, shown as a collage. Optionally, one can be rendered on a mannequin.
 - **Wear this today** counts the wears for each item and moves it to the laundry after *N* wears.
 
-Stack: FastAPI · vanilla JS · Supabase (Postgres + Storage) · Groq Qwen 3.8 (any OpenAI-compatible API) · Hugging Face Spaces.
+Stack: FastAPI · vanilla JS · Supabase (Postgres + Storage) · Groq Qwen 3.8 (any OpenAI-compatible API) · Render · Hugging Face (try-on).
 
 👉 **Detailed step-by-step setup: [SETUP.md](SETUP.md)**
 
@@ -50,28 +40,17 @@ Open http://localhost:8000. To try it from your phone on the same Wi-Fi, run `uv
 
 Tests: `pytest`
 
-## 3. Deploy to Hugging Face Spaces
+## 3. Deploy to Render (free)
 
-1. On huggingface.co, go to **New Space**, choose SDK **Docker** (blank template) and visibility **Public**. (Phones can't open private Spaces without logging in to HF. The app password protects your data.)
-2. In the Space, under **Settings → Variables and secrets**, add every value from `.env` as a **Secret**: `APP_PASSWORD`, `SECRET_KEY`, `SUPABASE_URL`, `SUPABASE_KEY`, `LLM_API_KEY`, `HF_TOKEN`, …
-3. Push the code:
-   ```powershell
-   git init
-   git add .
-   git commit -m "Dulap"
-   git remote add space https://huggingface.co/spaces/<your-user>/<space-name>
-   git push space main      # user: your HF username, password: the *Write* token
-   ```
-   The first build takes about 5–10 min (it downloads the rembg model).
-4. On your phone, open **`https://<your-user>-<space-name>.hf.space`**. Use this direct URL, not the huggingface.co/spaces page. Then:
-   - **Android (Chrome)**: menu ⋮, then **Add to Home screen / Install app**
-   - **iPhone (Safari)**: Share, then **Add to Home Screen**
+The repo contains a [render.yaml](render.yaml) Blueprint. On https://render.com: **New + → Blueprint**, pick this repo, fill in the secret values (`APP_PASSWORD`, `SUPABASE_URL`, `SUPABASE_KEY`, `LLM_API_KEY`, `HF_TOKEN`) and deploy. Every push to `main` redeploys automatically. Full click-by-click steps: [SETUP.md](SETUP.md), Part 7.
+
+Then open the `https://….onrender.com` address on your phone and use **Add to Home Screen**.
 
 ### Things to know
-- A public Space shows the **source code**. Your secrets, photos and data are never part of it; they live in Space secrets and Supabase.
-- A free Space goes to sleep after about 48 h without visits. The next first load takes about 30–60 s.
-- A free Supabase project pauses after about 1 week of no activity. Resume it from the dashboard.
-- The free try-on (HF ZeroGPU) gives about 3–5 renders per day and is sometimes busy, so the app falls back to the collage.
+- Free Render services sleep after 15 min without traffic; the first open after that takes ~30–60 s.
+- A free Supabase project pauses after ~1 week of inactivity (resume it from the dashboard).
+- The free try-on (Hugging Face ZeroGPU) gives a few renders per day; when it's busy the app shows the collage.
+- Background removal runs the `silueta` model directly with onnxruntime (~180 MB RAM), so it fits in the 512 MB free plan.
 
 ## Configuration
 
@@ -82,13 +61,14 @@ All settings are environment variables. See [.env.example](.env.example).
 | Use Gemini or OpenRouter instead of Groq | `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_VISION_MODEL`, `LLM_TEXT_MODEL` |
 | Use a different try-on Space | `TRYON_SPACE`, `TRYON_API_NAME` (check with `gradio_client.Client(space).view_api()`) |
 | Tune the styling rules | [app/prompts.py](app/prompts.py) (`OUTFIT_RULES`) |
-| Run on a small server without rembg | `REMBG_ENABLED=false` |
+| Turn off background removal | `REMBG_ENABLED=false` |
+| Use a different cut-out model | `REMBG_MODEL` = `silueta` (default), `u2netp` (tiny), `u2net` (needs >512 MB) |
 
 ## Project layout
 ```
 app/main.py      routes, login, outfit flow       app/outfits.py  prompt building + validation
 app/ai.py        LLM calls (tagging, outfits)     app/weather.py  Open-Meteo
-app/db.py        Supabase tables + storage        app/images.py   resize, rembg, composites
+app/db.py        Supabase tables + storage        app/images.py   resize, background removal
 app/tryon.py     HF try-on with fallback          app/laundry.py  wear/wash rules
 static/          pages, JS, CSS, PWA manifest + service worker
 ```

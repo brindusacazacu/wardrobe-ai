@@ -8,5 +8,6 @@ supabase>=2.7,<3
 openai>=1.40
 pillow>=10.4
 pillow-heif>=0.18
-rembg[cpu]>=2.0.59
+onnxruntime>=1.18
+numpy>=1.26
 gradio_client>=2.0,<3

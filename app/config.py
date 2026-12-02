@@ -26,7 +26,7 @@ class Settings(BaseSettings):
 
     # Background removal
     rembg_enabled: bool = True
-    rembg_model: str = "u2net"
+    rembg_model: str = "silueta"  # u2net quality, 43 MB; or "u2netp" (tiny), "u2net"
 
     # Virtual try-on (Hugging Face Space via gradio_client)
     hf_token: str = ""

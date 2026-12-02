@@ -1,0 +1,26 @@
+# Render Blueprint: Render reads this file and creates the web service.
+# Values marked `sync: false` are asked for once in the Render dashboard (they are secrets).
+services:
+  - type: web
+    name: dulap
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: main
+    autoDeploy: true          # every push to GitHub main redeploys the app
+    healthCheckPath: /api/health
+    envVars:
+      - key: APP_PASSWORD
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true   # Render creates a random value
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_KEY
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: HF_TOKEN
+        sync: false
+      - key: REMBG_MODEL
+        value: silueta
