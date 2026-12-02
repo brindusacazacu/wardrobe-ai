@@ -1,4 +1,4 @@
-import { api, CATEGORIES, esc, h, itemForm, nav, openSheet, registerSW, shrinkImage, toast } from "./common.js";
+import { api, askChoice, CATEGORIES, esc, h, itemForm, nav, openSheet, registerSW, shrinkImage, toast } from "./common.js";
 
 nav("wardrobe");
 registerSW();
@@ -43,7 +43,12 @@ function renderGrid() {
 
 function edit(it) {
   const form = itemForm(it);
+  const title = [it.color, it.subcategory || it.category].filter(Boolean).join(" ");
   const content = h(`<div class="stack">
+    <div class="sheet-head">
+      <button class="btn ghost back-btn" data-a="back" aria-label="Back to wardrobe">← Back</button>
+      <h2>${esc(title)}</h2>
+    </div>
     <img class="sheet-img" src="${esc(it.cutout_url)}" alt="">
     <div class="row" style="justify-content:space-between">
       <span class="muted small">Worn ${it.wears_since_wash} time(s) since last wash</span>
@@ -57,8 +62,43 @@ function edit(it) {
       <button class="btn danger" data-a="del">Delete</button>
     </div></div>`);
   content.querySelector(".form").append(form.el);
-  const close = openSheet(content);
   const replace = (updated) => { items = items.map((x) => (x.id === updated.id ? updated : x)); renderGrid(); };
+
+  let saved = JSON.stringify(form.values()); // what's stored now; anything different = unsaved changes
+  const isDirty = () => JSON.stringify(form.values()) !== saved;
+  const saveBtn = content.querySelector("[data-a=save]");
+  async function save() {
+    saveBtn.disabled = true;
+    try {
+      const values = form.values();
+      replace(await api(`/api/items/${it.id}`, { method: "PATCH", json: values }));
+      saved = JSON.stringify(values);
+      toast("Saved");
+      return true;
+    } catch (err) {
+      toast(err.message, true);
+      return false;
+    } finally { saveBtn.disabled = false; }
+  }
+
+  const { close, requestClose } = openSheet(content, {
+    beforeClose: async () => {
+      if (!isDirty()) return true;
+      const choice = await askChoice({
+        title: "Unsaved changes",
+        message: "Your changes to this item will not be saved. Do you want to save them before going back?",
+        buttons: [
+          { label: "Save changes", value: "save", cls: "primary" },
+          { label: "Discard changes", value: "discard", cls: "danger" },
+          { label: "Keep editing", value: "stay", cls: "ghost" },
+        ],
+        cancelValue: "stay",
+      });
+      if (choice === "save") return save();
+      return choice === "discard";
+    },
+  });
+  content.querySelector("[data-a=back]").addEventListener("click", requestClose);
 
   const photoBtn = content.querySelector(".photo-btn");
   const photoInput = photoBtn.querySelector("input");
@@ -81,17 +121,13 @@ function edit(it) {
     finally { label.textContent = "📷 Replace photo"; photoBtn.style.pointerEvents = ""; }
   });
 
-  content.querySelector("[data-a=save]").addEventListener("click", async (e) => {
-    e.target.disabled = true;
-    try { replace(await api(`/api/items/${it.id}`, { method: "PATCH", json: form.values() })); close(); toast("Saved"); }
-    catch (err) { toast(err.message, true); e.target.disabled = false; }
-  });
+  saveBtn.addEventListener("click", async () => { if (await save()) close(); });
   content.querySelector("[data-a=clean]").addEventListener("click", async () => {
     try {
       const updated = it.is_clean
         ? await api(`/api/items/${it.id}`, { method: "PATCH", json: { is_clean: false } })
         : await api(`/api/items/${it.id}/washed`, { method: "POST" });
-      replace(updated); close();
+      replace(updated); requestClose();
     } catch (err) { toast(err.message, true); }
   });
   content.querySelector("[data-a=del]").addEventListener("click", async () => {

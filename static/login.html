@@ -14,13 +14,26 @@
   <h1>Dulap</h1>
   <p class="sub">Your AI wardrobe. Enter your password.</p>
   <form id="f" class="card stack">
-    <input type="password" id="pw" placeholder="Password" autocomplete="current-password" required autofocus>
+    <div class="pw-wrap">
+      <input type="password" id="pw" placeholder="Password" autocomplete="current-password" required autofocus>
+      <button type="button" class="pw-toggle" id="eye" aria-label="Show password" aria-pressed="false">👁️</button>
+    </div>
     <button class="btn primary block lg" id="go">Log in</button>
   </form>
 </main>
 <script type="module">
   import { api, toast, registerSW } from "/static/js/common.js";
   registerSW();
+  const pw = document.getElementById("pw");
+  const eye = document.getElementById("eye");
+  eye.addEventListener("click", () => {
+    const show = pw.type === "password";
+    pw.type = show ? "text" : "password";
+    eye.textContent = show ? "🙈" : "👁️";
+    eye.setAttribute("aria-label", show ? "Hide password" : "Show password");
+    eye.setAttribute("aria-pressed", String(show));
+    pw.focus();
+  });
   document.getElementById("f").addEventListener("submit", async (e) => {
     e.preventDefault();
     const btn = document.getElementById("go");

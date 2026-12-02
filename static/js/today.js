@@ -153,6 +153,8 @@ function renderOutfits(outfits) {
       <h3>${esc(o.name)}</h3>
       <div class="visual">${collage(o.items)}</div>
       <p>${esc(o.explanation)}</p>
+      ${o.pack?.length ? `<div class="pack"><span class="small muted">🎒 Pack</span>${o.pack.map((i) =>
+        `<img src="${esc(i.cutout_url)}" alt="${esc(i.subcategory || i.category)}" title="${esc(i.subcategory || i.category)}">`).join("")}</div>` : ""}
       <div class="actions">
         <button class="btn ghost" data-act="tryon">🧍 See on mannequin</button>
         <button class="btn primary" data-act="wear">${o.worn ? "✓ Wearing it" : "👕 Wear this today"}</button>

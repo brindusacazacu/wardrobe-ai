@@ -6,8 +6,9 @@ import base64
 import json
 import logging
 import re
+import time
 
-from openai import OpenAI
+from openai import OpenAI, RateLimitError
 
 from .config import get_settings
 from .models import GarmentTags
@@ -47,21 +48,45 @@ def parse_json(text: str) -> dict:
     raise AIError("Model did not return valid JSON")
 
 
+_WAIT_RE = re.compile(r"try again in (?:(\d+)m)?([\d.]+)(ms|s)", re.I)
+MAX_RATE_LIMIT_WAIT = 30.0  # seconds we are willing to wait in total for a free-tier rate limit
+
+
+def rate_limit_wait(message: str) -> float | None:
+    """'... Please try again in 1m2.5s' -> 62.5 ; '420ms' -> 0.42 ; no hint -> None."""
+    m = _WAIT_RE.search(message or "")
+    if not m:
+        return None
+    minutes = int(m.group(1) or 0)
+    value = float(m.group(2))
+    return minutes * 60 + (value / 1000 if m.group(3).lower() == "ms" else value)
+
+
 def _chat_json(model: str, messages: list[dict], temperature: float) -> dict:
-    try:
-        resp = client().chat.completions.create(
-            model=model,
-            messages=messages,
-            temperature=temperature,
-            response_format={"type": "json_object"},
-            max_tokens=1500,
-        )
-    except AIError:
-        raise
-    except Exception as e:  # network, quota, bad model name...
-        log.exception("LLM call failed")
-        raise AIError(f"AI request failed: {e}") from e
-    return parse_json(resp.choices[0].message.content)
+    waited = 0.0
+    while True:
+        try:
+            resp = client().chat.completions.create(
+                model=model,
+                messages=messages,
+                temperature=temperature,
+                response_format={"type": "json_object"},
+                max_tokens=1200,
+            )
+            return parse_json(resp.choices[0].message.content)
+        except AIError:
+            raise
+        except RateLimitError as e:  # free tier: tokens per minute – wait and try again
+            wait = rate_limit_wait(str(e))
+            wait = 5.0 if wait is None else wait + 0.5
+            if waited + wait > MAX_RATE_LIMIT_WAIT:
+                raise AIError("The AI is busy (free plan limit). Please try again in a minute.") from e
+            log.info("Rate limited, waiting %.1fs", wait)
+            time.sleep(wait)
+            waited += wait
+        except Exception as e:  # network, bad model name...
+            log.exception("LLM call failed")
+            raise AIError(f"AI request failed: {e}") from e
 
 
 def tag_garment(jpeg_bytes: bytes) -> GarmentTags:

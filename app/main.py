@@ -53,7 +53,11 @@ PUBLIC_PATHS = {"/login", "/api/login", "/api/health", "/manifest.webmanifest", 
 async def auth_middleware(request: Request, call_next):
     path = request.url.path
     if path in PUBLIC_PATHS or path.startswith("/static/") or _is_authed(request):
-        return await call_next(request)
+        response = await call_next(request)
+        if path.startswith("/static/"):
+            # always revalidate (cheap 304 via ETag) so phones pick up new JS/CSS right after a deploy
+            response.headers.setdefault("Cache-Control", "no-cache")
+        return response
     if path.startswith("/api/"):
         return JSONResponse({"detail": "Not logged in"}, status_code=401)
     return RedirectResponse("/login")
@@ -319,7 +323,7 @@ def generate_outfits(body: GenerateRequest):
     compact, by_ref = outfits.build_refs(items)
     prompt = outfits.build_outfit_prompt(compact, wx, slots, body.note, s.outfits_per_request)
     raw, history = ai.outfit_chat(prompt)
-    valid, errors = outfits.check_outfits(raw, by_ref)
+    valid, errors, weather_bad = outfits.check_outfits(raw, by_ref, wx)
 
     if len(valid) < s.outfits_per_request and errors:
         log.info("Retrying outfit generation: %s", errors)
@@ -329,14 +333,24 @@ def generate_outfits(body: GenerateRequest):
         )
         try:
             raw2, _ = ai.outfit_chat("", history + [{"role": "user", "content": fix}])
-            valid2, _ = outfits.check_outfits(raw2, by_ref)
-            if len(valid2) >= len(valid):
-                valid = valid2
+            valid2, _, weather_bad2 = outfits.check_outfits(raw2, by_ref, wx)
+            # keep the good outfits from both attempts (no duplicates)
+            seen = {frozenset(i["id"] for i in o["items"]) for o in valid}
+            for o in valid2:
+                key = frozenset(i["id"] for i in o["items"])
+                if key not in seen:
+                    seen.add(key)
+                    valid.append(o)
+            weather_bad += weather_bad2
         except ai.AIError:
             pass
 
     if not valid:
+        # wardrobe can't satisfy every weather rule (e.g. nothing light enough) – show the best effort
+        valid = weather_bad[:1]
+    if not valid:
         raise HTTPException(502, "The AI could not build a valid outfit. Please try again.")
+    valid = valid[: s.outfits_per_request]
 
     summary = wx.get("summary", {})
     wx_text = (
@@ -355,10 +369,10 @@ def generate_outfits(body: GenerateRequest):
             "weather_summary": wx_text,
             "itinerary": itinerary,
         })
-        for it in its:
+        for it in its + o["pack"]:
             it.pop("_recent", None)
         result.append({"id": saved["id"], "name": o["name"], "explanation": o["explanation"],
-                       "items": db.with_urls(its)})
+                       "items": db.with_urls(its), "pack": db.with_urls(o["pack"])})
     return {"weather": wx, "outfits": result}
 
 

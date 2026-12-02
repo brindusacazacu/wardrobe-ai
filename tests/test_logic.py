@@ -61,14 +61,14 @@ def test_check_outfits_splits_valid_and_errors():
         {"name": "C", "items": ["i3", "i1", "i4"], "explanation": "duplicate of A"},
         {"name": "D", "items": ["i6", "i4", "i5"], "explanation": "dress"},
     ]}
-    valid, errors = outfits.check_outfits(raw, by_ref)
+    valid, errors, _ = outfits.check_outfits(raw, by_ref)
     assert [v["name"] for v in valid] == ["A", "D"]
     assert valid[0]["items"][0]["id"] == "uuid-1"
     assert len(errors) == 2 and "duplicate" in errors[1]
 
 
 def test_check_outfits_bad_shape():
-    valid, errors = outfits.check_outfits({"foo": 1}, {})
+    valid, errors, _ = outfits.check_outfits({"foo": 1}, {})
     assert valid == [] and errors
 
 
@@ -149,3 +149,56 @@ def test_legwear_rules():
     order = [i["category"] for i in outfits.sort_items([item(1, "shoes"), item(2, "legwear"), item(3, "bottom")])]
     assert order == ["bottom", "legwear", "shoes"]
     assert GarmentTags.model_validate({"category": "Pantyhose"}).category == "legwear"
+
+
+def wx(tmin, tmax, feels_min, rain_hours=()):
+    return {"summary": {"temp_min": tmin, "temp_max": tmax, "feels_min": feels_min, "rain_hours": list(rain_hours)}}
+
+
+TUNE = [item(1, "top", sub="t-shirt", warmth=1), item(2, "top", sub="turtleneck", warmth=3),
+        item(3, "bottom", sub="jeans"), item(4, "bottom", sub="mini skirt", warmth=2),
+        item(5, "shoes", sub="sneakers"), item(6, "shoes", sub="boots", waterproof=True),
+        item(7, "outerwear", sub="coat", warmth=5), item(8, "legwear", sub="sheer tights", warmth=1),
+        item(9, "legwear", sub="wool tights", warmth=5), item(10, "dress", sub="sundress", warmth=1)]
+
+
+def probs(refs, weather):
+    _, by_ref = outfits.build_refs(TUNE)
+    return outfits.weather_problems([by_ref[r] for r in refs], weather, TUNE)
+
+
+def test_weather_rules_cold():
+    assert any("outerwear" in p for p in probs(["i1", "i3", "i5"], wx(2, 6, -1)))
+    assert any("bare legs" in p for p in probs(["i2", "i4", "i6", "i7"], wx(2, 6, -1)))
+    assert any("warmest" in p for p in probs(["i2", "i4", "i8", "i6", "i7"], wx(2, 6, -1)))
+    assert probs(["i2", "i4", "i9", "i6", "i7"], wx(2, 6, -1)) == []
+    assert any("only goes with" in p for p in probs(["i2", "i3", "i9", "i6", "i7"], wx(2, 6, -1)))
+
+
+def test_weather_rules_hot_and_rain():
+    hot = wx(24, 33, 24)
+    assert any("turtleneck" in p for p in probs(["i2", "i3", "i5"], hot))
+    assert any("no legwear" in p for p in probs(["i10", "i8", "i5"], hot))
+    assert probs(["i10", "i5"], hot) == []
+    assert any("waterproof" in p for p in probs(["i1", "i3", "i5"], wx(15, 20, 15, rain_hours=[17])))
+    assert probs(["i1", "i3", "i6"], wx(15, 20, 15, rain_hours=[17])) == []
+
+
+def test_pack_parsed_and_rule_breakers_kept_aside():
+    _, by_ref = outfits.build_refs(TUNE)
+    raw = {"outfits": [
+        {"name": "Ok", "items": ["i2", "i3", "i6", "i7"], "pack": ["i1", "i5", "i99", "i3"]},
+        {"name": "Cold legs", "items": ["i2", "i4", "i6", "i7"]},
+    ]}
+    valid, errors, bad = outfits.check_outfits(raw, by_ref, wx(2, 6, -1))
+    assert [v["name"] for v in valid] == ["Ok"]
+    assert [p["subcategory"] for p in valid[0]["pack"]] == ["t-shirt", "sneakers"]  # unknown + duplicate dropped
+    assert [b["name"] for b in bad] == ["Cold legs"] and "bare legs" in errors[0]
+
+
+def test_rate_limit_wait_parsing():
+    from app.ai import rate_limit_wait
+    assert rate_limit_wait("Please try again in 420ms.") == 0.42
+    assert rate_limit_wait("Please try again in 7.5s. Need more") == 7.5
+    assert rate_limit_wait("try again in 1m2.5s") == 62.5
+    assert rate_limit_wait("something else") is None

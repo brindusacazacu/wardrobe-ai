@@ -101,13 +101,63 @@ export function itemForm(v = {}) {
   return { el, values };
 }
 
-export function openSheet(content) {
+/**
+ * Bottom sheet. Returns { close, requestClose }.
+ * - close(): closes immediately.
+ * - requestClose(): asks `beforeClose()` first (return false to stay open). Used by the Back button,
+ *   tapping outside the sheet, and the phone's own back button/gesture.
+ */
+export function openSheet(content, { beforeClose } = {}) {
   const bg = h(`<div class="sheet-bg"><div class="sheet" role="dialog" aria-modal="true"></div></div>`);
   bg.querySelector(".sheet").append(content);
-  const close = () => bg.remove();
-  bg.addEventListener("click", (e) => { if (e.target === bg) close(); });
+  let open = true;
+  let busy = false;
+
+  // the phone's back button closes the sheet instead of leaving the page
+  history.pushState({ sheet: true }, "");
+  const onPop = () => {
+    if (!open) return;
+    history.pushState({ sheet: true }, ""); // stay on the page until we decide
+    requestClose();
+  };
+  window.addEventListener("popstate", onPop);
+
+  const close = () => {
+    if (!open) return;
+    open = false;
+    window.removeEventListener("popstate", onPop);
+    bg.remove();
+    if (history.state?.sheet) history.back();
+  };
+  const requestClose = async () => {
+    if (busy || !open) return;
+    busy = true;
+    try {
+      if (!beforeClose || (await beforeClose()) !== false) close();
+    } finally { busy = false; }
+  };
+  bg.addEventListener("click", (e) => { if (e.target === bg) requestClose(); });
   document.body.append(bg);
-  return close;
+  return { close, requestClose };
+}
+
+/** Small modal with buttons. Resolves with the chosen button's value (or `cancelValue`). */
+export function askChoice({ title, message, buttons, cancelValue = null }) {
+  return new Promise((resolve) => {
+    const bg = h(`<div class="dialog-bg"><div class="dialog" role="alertdialog" aria-modal="true">
+      <h3>${esc(title)}</h3><p>${esc(message)}</p><div class="stack"></div></div></div>`);
+    const done = (v) => { bg.remove(); document.removeEventListener("keydown", onKey); resolve(v); };
+    const onKey = (e) => { if (e.key === "Escape") done(cancelValue); };
+    buttons.forEach((b) => {
+      const btn = h(`<button class="btn ${b.cls || ""}">${esc(b.label)}</button>`);
+      btn.addEventListener("click", () => done(b.value));
+      bg.querySelector(".stack").append(btn);
+    });
+    bg.addEventListener("click", (e) => { if (e.target === bg) done(cancelValue); });
+    document.addEventListener("keydown", onKey);
+    document.body.append(bg);
+    bg.querySelector(".btn")?.focus();
+  });
 }
 
 /** Downscale a camera photo in the browser before upload (also converts HEIC on iPhone). */
