@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 import httpx
 
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
+ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
+FORECAST_DAYS_MAX = 16  # Open-Meteo forecasts up to 16 days ahead; later trip days use last year's weather
 
 # WMO weather codes -> short description
 WMO = {
@@ -128,7 +130,7 @@ def slot_weather(rows: list[dict], time_str: str) -> dict | None:
     return {k: s[k] for k in ("temp_min", "temp_max", "feels_min", "precip_prob_max", "conditions")}
 
 
-def get_today(lat: float | None = None, lon: float | None = None, city: str | None = None) -> dict:
+def resolve_location(lat: float | None, lon: float | None, city: str | None) -> tuple[float, float, str | None]:
     label = None
     if (lat is None or lon is None) and city:
         g = geocode(city)
@@ -137,6 +139,11 @@ def get_today(lat: float | None = None, lon: float | None = None, city: str | No
         lat, lon, label = g["lat"], g["lon"], g["label"]
     if lat is None or lon is None:
         raise ValueError("Location required (GPS or city)")
+    return lat, lon, label
+
+
+def get_today(lat: float | None = None, lon: float | None = None, city: str | None = None) -> dict:
+    lat, lon, label = resolve_location(lat, lon, city)
     fc = fetch_forecast(lat, lon)
     rows = today_hours(fc)
     times = (fc.get("hourly") or {}).get("time") or []
@@ -148,3 +155,50 @@ def get_today(lat: float | None = None, lon: float | None = None, city: str | No
         "hours": rows,
         "summary": summarize(rows),
     }
+
+
+# ---------- trips (several days) ----------
+
+FORECAST_HOURLY = "temperature_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,wind_speed_10m"
+ARCHIVE_HOURLY = "temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m"
+
+
+def last_year(d: date) -> date:
+    try:
+        return d.replace(year=d.year - 1)
+    except ValueError:  # 29 February
+        return d.replace(year=d.year - 1, day=28)
+
+
+def _fetch_range(url: str, lat: float, lon: float, start: date, end: date, hourly: str) -> dict:
+    params = {"latitude": lat, "longitude": lon, "hourly": hourly, "timezone": "auto",
+              "start_date": start.isoformat(), "end_date": end.isoformat()}
+    r = httpx.get(url, params=params, timeout=20)
+    r.raise_for_status()
+    return r.json()
+
+
+def split_days(days: list[date], today: date) -> tuple[list[date], list[date]]:
+    """(days the forecast covers, days too far ahead that use last year's weather)."""
+    horizon = today + timedelta(days=FORECAST_DAYS_MAX - 1)
+    return [d for d in days if d <= horizon], [d for d in days if d > horizon]
+
+
+def get_trip(lat: float | None, lon: float | None, city: str | None, start: date, n_days: int,
+             today: date | None = None) -> dict:
+    """Daytime weather summary for each trip day. Days beyond the forecast use the same dates last year
+    (marked "estimate": true)."""
+    lat, lon, label = resolve_location(lat, lon, city)
+    days = [start + timedelta(days=i) for i in range(n_days)]
+    near, far = split_days(days, today or date.today())
+    out: dict[date, dict] = {}
+    if near:
+        fc = _fetch_range(FORECAST_URL, lat, lon, near[0], near[-1], FORECAST_HOURLY)
+        for d in near:
+            out[d] = {"date": d.isoformat(), "estimate": False, "summary": summarize(today_hours(fc, d.isoformat()))}
+    if far:
+        ar = _fetch_range(ARCHIVE_URL, lat, lon, last_year(far[0]), last_year(far[-1]), ARCHIVE_HOURLY)
+        for d in far:
+            rows = today_hours(ar, last_year(d).isoformat())
+            out[d] = {"date": d.isoformat(), "estimate": True, "summary": summarize(rows)}
+    return {"lat": lat, "lon": lon, "label": label or f"{lat:.2f}, {lon:.2f}", "days": [out[d] for d in days]}

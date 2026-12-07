@@ -58,3 +58,21 @@ OUTFIT_FORMAT = """Return JSON exactly like:
    "explanation": "max 2 short sentences (under 40 words): why it fits the weather and activities."}
 ]}
 Use only item refs from the wardrobe list (the "ref" field)."""
+
+TRIP_RULES = """Trip rules (they replace rules 8 and 9):
+A. PACK LIGHT: build a small capsule that mixes and matches. Reuse outerwear, shoes, bottoms and
+   accessories across days as much as the weather allows; vary the tops more. Keep colors coordinated
+   so the pieces combine.
+B. "wears_left" = on how many more days the item can be worn before it needs washing. Never use an item
+   on more days than its wears_left. Items without "wears_left" can be reused on any number of days.
+C. Each day follows that day's weather (rules 1-4 apply per day). "estimate": true means the weather is
+   last year's for that date: allow a layer that can be taken off. "rain": true means rain is likely.
+D. The first and last day are usually travel days: prefer comfortable pieces then.
+E. Don't repeat exactly the same outfit on two days."""
+
+TRIP_FORMAT = """Return JSON exactly like:
+{"days": [
+  {"day": 1, "outfits": [{"name": "short catchy name", "items": ["i3", "i12", "i7"], "pack": [],
+                          "explanation": "one short sentence (under 20 words)."}]}
+]}
+One entry per day, in order, each with exactly {N} outfit(s). Use only item refs from the wardrobe list."""

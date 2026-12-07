@@ -62,7 +62,7 @@ def rate_limit_wait(message: str) -> float | None:
     return minutes * 60 + (value / 1000 if m.group(3).lower() == "ms" else value)
 
 
-def _chat_json(model: str, messages: list[dict], temperature: float) -> dict:
+def _chat_json(model: str, messages: list[dict], temperature: float, max_tokens: int = 1200) -> dict:
     waited = 0.0
     while True:
         try:
@@ -71,7 +71,7 @@ def _chat_json(model: str, messages: list[dict], temperature: float) -> dict:
                 messages=messages,
                 temperature=temperature,
                 response_format={"type": "json_object"},
-                max_tokens=1200,
+                max_tokens=max_tokens,
             )
             return parse_json(resp.choices[0].message.content)
         except AIError:
@@ -106,9 +106,9 @@ def tag_garment(jpeg_bytes: bytes) -> GarmentTags:
     return GarmentTags.model_validate(raw)
 
 
-def outfit_chat(prompt: str, history: list[dict] | None = None) -> tuple[dict, list[dict]]:
+def outfit_chat(prompt: str, history: list[dict] | None = None, max_tokens: int = 1200) -> tuple[dict, list[dict]]:
     """One outfit-generation turn. Returns (parsed answer, messages incl. answer) so we can retry."""
     s = get_settings()
     messages = history or [{"role": "system", "content": OUTFIT_SYSTEM}, {"role": "user", "content": prompt}]
-    raw = _chat_json(s.llm_text_model, messages, temperature=0.8)
+    raw = _chat_json(s.llm_text_model, messages, temperature=0.8, max_tokens=max_tokens)
     return raw, messages + [{"role": "assistant", "content": json.dumps(raw)}]

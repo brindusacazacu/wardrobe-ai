@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Dulap · Trip</title>
+  <meta name="theme-color" content="#8a5a44">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+<main>
+  <h1>Trip</h1>
+  <p class="sub">Outfits for a few days away, and what to pack.</p>
+
+  <form class="card" id="tripForm">
+    <div class="form-grid">
+      <label class="field full"><span>Where to?</span><input id="city" placeholder="City, e.g. Brașov" required></label>
+      <label class="field"><span>From</span><input type="date" id="start" required></label>
+      <label class="field"><span>Days</span><select id="days"></select></label>
+      <div class="field full"><span class="muted small">Outfits per day</span>
+        <div class="chips" id="perDay" style="margin-top:4px">
+          <button type="button" class="chip on" data-n="1">1 a day</button>
+          <button type="button" class="chip" data-n="2">Day + evening</button>
+        </div>
+      </div>
+      <label class="field full"><span>About the trip</span>
+        <input id="note" placeholder="e.g. “visiting family, relaxed”, “beach holiday, one fancy dinner”"></label>
+    </div>
+    <button class="btn primary block lg" id="gen" type="submit" style="margin-top:14px">🧳 Plan my outfits</button>
+  </form>
+
+  <section id="results" class="hidden">
+    <div class="row" style="justify-content:space-between;margin:18px 0 8px">
+      <h2 style="margin:0" id="tripTitle"></h2>
+      <button class="btn ghost" id="regen" type="button">↻ Again</button>
+    </div>
+    <section class="card">
+      <h2>🧳 Pack <span class="muted small" id="packCount"></span></h2>
+      <p class="muted small" style="margin:-4px 0 10px">Tap a piece when it's in the suitcase.</p>
+      <div class="packlist" id="packlist"></div>
+      <ul class="warnings small" id="warnings"></ul>
+    </section>
+    <div id="dayList"></div>
+  </section>
+</main>
+<script type="module" src="/static/js/trip.js"></script>
+</body>
+</html>

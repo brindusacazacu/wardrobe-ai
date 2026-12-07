@@ -4,7 +4,7 @@ import hmac
 import logging
 import time
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
@@ -15,7 +15,8 @@ from postgrest.exceptions import APIError
 
 from . import ai, db, images, laundry, outfits, tryon, weather
 from .config import get_settings
-from .models import GarmentTags, GenerateRequest, ItemCreate, ItemUpdate, LoginRequest, default_wash_after
+from .models import (GarmentTags, GenerateRequest, ItemCreate, ItemUpdate, LoginRequest, TripRequest,
+                     default_wash_after)
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("dulap")
@@ -118,6 +119,11 @@ def _page(name: str):
 @app.get("/")
 def page_today():
     return _page("index.html")
+
+
+@app.get("/trip")
+def page_trip():
+    return _page("trip.html")
 
 
 @app.get("/wardrobe")
@@ -364,11 +370,7 @@ def generate_outfits(body: GenerateRequest):
         raise HTTPException(502, "The AI could not build a valid outfit. Please try again.")
     valid = valid[: s.outfits_per_request]
 
-    summary = wx.get("summary", {})
-    wx_text = (
-        f"{summary.get('temp_min')}–{summary.get('temp_max')}°C, {summary.get('conditions', '')}, "
-        f"rain up to {summary.get('precip_prob_max')}%"
-    )
+    wx_text = _weather_text(wx.get("summary") or {})
     itinerary = "; ".join(f"{sl['time']} {sl['activity']}".strip() for sl in slots)
     result = []
     for o in valid:
@@ -388,6 +390,74 @@ def generate_outfits(body: GenerateRequest):
     return {"weather": wx, "outfits": result}
 
 
+@app.post("/api/trips/generate")
+def generate_trip(body: TripRequest):
+    today = date.today()
+    if body.start < today - timedelta(days=1):
+        raise HTTPException(400, "The trip start date is in the past.")
+    if body.start > today + timedelta(days=330):
+        raise HTTPException(400, "Pick a start date within the next 11 months.")
+    try:
+        wx = weather.get_trip(body.lat, body.lon, body.city, body.start, body.days)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+    items = db.list_items(clean=True)
+    missing = _enough_items(items)
+    if missing:
+        raise HTTPException(400, missing)
+
+    compact, by_ref = outfits.build_refs(items, with_wears=True)
+    prompt = outfits.build_trip_prompt(compact, wx["label"], wx["days"], body.note, body.per_day)
+    n = body.days * body.per_day
+    max_tokens = min(4096, 400 + 120 * n)
+    raw, history = ai.outfit_chat(prompt, max_tokens=max_tokens)
+    best = outfits.check_trip(raw, by_ref, wx["days"], body.per_day)
+
+    if best["errors"]:
+        log.info("Retrying trip plan: %s", best["errors"])
+        fix = ("Some days break the rules: " + " | ".join(best["errors"])
+               + f". Return the complete corrected JSON for all {body.days} days.")
+        try:
+            raw2, _ = ai.outfit_chat("", history + [{"role": "user", "content": fix}], max_tokens=max_tokens)
+            second = outfits.check_trip(raw2, by_ref, wx["days"], body.per_day)
+            if (second["missing"], len(second["errors"])) < (best["missing"], len(best["errors"])):
+                best = second
+        except ai.AIError:
+            pass
+
+    if best["missing"] == n:
+        raise HTTPException(502, "The AI could not plan this trip. Please try again.")
+
+    note = f"Trip to {wx['label']}" + (f": {body.note.strip()}" if body.note.strip() else "")
+    days_out = []
+    for k, (day, outs) in enumerate(zip(wx["days"], best["days"]), start=1):
+        saved_outs = []
+        for j, o in enumerate(outs):
+            its = outfits.sort_items(o["items"])
+            saved = db.insert_outfit({
+                "date": day["date"],
+                "name": o["name"],
+                "item_ids": [it["id"] for it in its],
+                "explanation": o["explanation"],
+                "weather_summary": _weather_text(day.get("summary") or {}),
+                "itinerary": f"{note} · day {k}/{body.days}" + (" · evening" if j == 1 else ""),
+            })
+            saved_outs.append({"id": saved["id"], "name": o["name"], "explanation": o["explanation"],
+                               "evening": j == 1, "items": db.with_urls(its), "pack": db.with_urls(o["pack"])})
+        days_out.append({"day": k, "date": day["date"], "estimate": day["estimate"],
+                         "summary": day.get("summary") or {}, "outfits": saved_outs})
+    packing = db.with_urls(outfits.packing_list(best["days"]))
+    return {"label": wx["label"], "days": days_out, "packing": packing, "warnings": best["warnings"]}
+
+
+def _weather_text(summary: dict) -> str:
+    if not summary:
+        return ""
+    return (f"{summary.get('temp_min')}–{summary.get('temp_max')}°C, {summary.get('conditions', '')}, "
+            f"rain up to {summary.get('precip_prob_max')}%")
+
+
 @app.post("/api/outfits/{outfit_id}/wear")
 def wear_outfit(outfit_id: str):
     outfit = db.get_outfit(outfit_id)
@@ -396,8 +466,10 @@ def wear_outfit(outfit_id: str):
     if outfit.get("worn"):
         return {"ok": True, "already": True}
     db.update_outfit(outfit_id, {"worn": True})
+    # a piece worn by two outfits on the same day (day + evening) counts as one wear
+    already = db.worn_item_ids_on(str(outfit.get("date")), outfit_id) if outfit.get("date") else set()
     to_wash = []
-    for it in db.get_items(outfit.get("item_ids") or []):
+    for it in db.get_items([i for i in (outfit.get("item_ids") or []) if i not in already]):
         upd = laundry.apply_wear(it)
         db.update_item(it["id"], upd)
         if not upd["is_clean"]:

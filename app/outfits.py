@@ -4,10 +4,19 @@ from __future__ import annotations
 
 import json
 
-from .prompts import OUTFIT_FORMAT, OUTFIT_RULES
+from .prompts import OUTFIT_FORMAT, OUTFIT_RULES, TRIP_FORMAT, TRIP_RULES
 
 
-def build_refs(items: list[dict]) -> tuple[list[dict], dict[str, dict]]:
+def wears_left(item: dict) -> int | None:
+    """How many more days an item can be worn before it needs a wash (None = never needs one)."""
+    wash_after = item.get("wash_after")
+    wash_after = 2 if wash_after is None else int(wash_after)
+    if wash_after == 0:
+        return None
+    return max(1, wash_after - int(item.get("wears_since_wash") or 0))
+
+
+def build_refs(items: list[dict], with_wears: bool = False) -> tuple[list[dict], dict[str, dict]]:
     """Give every item a short ref ('i1', 'i2'...) – shorter than UUIDs and harder to hallucinate."""
     compact, by_ref = [], {}
     for n, it in enumerate(items, start=1):
@@ -26,6 +35,8 @@ def build_refs(items: list[dict]) -> tuple[list[dict], dict[str, dict]]:
             row["waterproof"] = True
         if it.get("_recent"):
             row["recent"] = True
+        if with_wears and wears_left(it) is not None:
+            row["wears_left"] = wears_left(it)
         compact.append(row)
     return compact, by_ref
 
@@ -136,6 +147,29 @@ def weather_problems(items: list[dict], weather: dict, wardrobe: list[dict]) -> 
     return problems
 
 
+def parse_outfit(o, by_ref: dict[str, dict], fallback_name: str) -> tuple[dict | None, list[str]]:
+    """One outfit from the model answer -> ({name, explanation, items, pack, refs}, structural problems)."""
+    if not isinstance(o, dict):
+        return None, ["not an object"]
+    refs = [str(r).strip() for r in (o.get("items") or [])]
+    problems = validate_outfit(refs, by_ref)
+    if problems:
+        return None, problems
+    pack_refs = [r for r in dict.fromkeys(str(p).strip() for p in (o.get("pack") or []))
+                 if r in by_ref and r not in refs]
+    return {
+        "name": str(o.get("name") or fallback_name)[:60],
+        "explanation": str(o.get("explanation") or "")[:600],
+        "items": [by_ref[r] for r in refs],
+        "pack": [by_ref[r] for r in pack_refs],
+        "refs": refs + pack_refs,
+    }, []
+
+
+def _key(outfit: dict) -> frozenset:
+    return frozenset(outfit["refs"][:len(outfit["items"])])
+
+
 def check_outfits(
     raw: dict, by_ref: dict[str, dict], weather: dict | None = None
 ) -> tuple[list[dict], list[str], list[dict]]:
@@ -150,34 +184,126 @@ def check_outfits(
     wardrobe = list(by_ref.values())
     seen = set()
     for i, o in enumerate(outfits, start=1):
-        if not isinstance(o, dict):
-            errors.append(f"outfit {i}: not an object")
+        outfit, problems = parse_outfit(o, by_ref, f"Outfit {len(valid) + 1}")
+        if outfit and _key(outfit) in seen:
+            outfit, problems = None, ["duplicate of another outfit"]
+        if not outfit:
+            name = o.get("name", "") if isinstance(o, dict) else ""
+            errors.append(f"outfit {i} ({name}): " + "; ".join(problems))
             continue
-        refs = [str(r).strip() for r in (o.get("items") or [])]
-        problems = validate_outfit(refs, by_ref)
-        key = frozenset(refs)
-        if not problems and key in seen:
-            problems.append("duplicate of another outfit")
-        if problems:
-            errors.append(f"outfit {i} ({o.get('name', '')}): " + "; ".join(problems))
-            continue
-        seen.add(key)
-        items = [by_ref[r] for r in refs]
-        pack = [by_ref[r] for r in dict.fromkeys(str(p).strip() for p in (o.get("pack") or []))
-                if r in by_ref and r not in refs]
-        outfit = {
-            "name": str(o.get("name") or f"Outfit {len(valid) + 1}")[:60],
-            "explanation": str(o.get("explanation") or "")[:600],
-            "items": items,
-            "pack": pack,
-        }
-        rule_problems = weather_problems(items, weather, wardrobe) if weather else []
+        seen.add(_key(outfit))
+        rule_problems = weather_problems(outfit["items"], weather, wardrobe) if weather else []
         if rule_problems:
             errors.append(f"outfit {i} ({outfit['name']}): " + "; ".join(rule_problems))
             weather_bad.append(outfit)
             continue
         valid.append(outfit)
     return valid, errors, weather_bad
+
+
+# ---------- trips ----------
+
+def build_trip_prompt(compact_items: list[dict], label: str, days: list[dict], note: str = "",
+                      per_day: int = 1) -> str:
+    n = len(days)
+    plan = [{"day": k, "date": d["date"], "weather": _day_weather(d)} for k, d in enumerate(days, start=1)]
+    if per_day == 2:
+        what = ("For EACH day create 2 outfits: first a daytime outfit, then an evening outfit "
+                "(a bit smarter, for dinner or going out). They may share pieces such as the coat or shoes.")
+    else:
+        what = "For EACH day create 1 outfit."
+    parts = [
+        f"Plan outfits for a {n}-day trip to {label}. {what}",
+        "DAYS: " + json.dumps(plan, ensure_ascii=False),
+    ]
+    if note.strip():
+        parts.append("ABOUT THE TRIP: " + note.strip())
+    parts.append("WARDROBE (clean items only): " + json.dumps(compact_items, ensure_ascii=False))
+    parts.append(OUTFIT_RULES)
+    parts.append(TRIP_RULES)
+    parts.append(TRIP_FORMAT.replace("{N}", str(per_day)))
+    return "\n\n".join(parts)
+
+
+def _day_weather(day: dict) -> dict:
+    s = day.get("summary") or {}
+    if not s:
+        return {"unknown": True}
+    w = {"min": s.get("temp_min"), "max": s.get("temp_max"), "feels_min": s.get("feels_min"),
+         "sky": s.get("conditions")}
+    if s.get("rain_hours"):
+        w["rain"] = True
+    if day.get("estimate"):
+        w["estimate"] = True
+    return w
+
+
+def _label(item: dict) -> str:
+    return " ".join(x for x in (item.get("color"), item.get("subcategory") or item.get("category")) if x)
+
+
+def check_trip(raw: dict, by_ref: dict[str, dict], days: list[dict], per_day: int = 1) -> dict:
+    """Check a whole trip plan. Returns
+    {"days": [[outfit, ...] per day], "errors": [...for the model...], "warnings": [...for the user...],
+     "missing": number of outfits that could not be used}.
+    Outfits that break a weather or laundry rule are kept (with an error for the retry): a complete plan
+    is more useful than a perfect one with holes."""
+    plan: list[list[dict]] = [[] for _ in days]
+    errors, warnings = [], []
+    raw_days = raw.get("days") if isinstance(raw, dict) else None
+    if not isinstance(raw_days, list):
+        return {"days": plan, "errors": ['answer must be {"days": [...]}'], "warnings": [],
+                "missing": len(days) * per_day}
+    by_day: dict[int, dict] = {}
+    for idx, d in enumerate(raw_days, start=1):
+        if isinstance(d, dict):
+            k = d.get("day")
+            by_day.setdefault(k if isinstance(k, int) and 1 <= k <= len(days) else idx, d)
+
+    wardrobe = list(by_ref.values())
+    seen: dict[frozenset, int] = {}
+    used_on: dict[str, set[int]] = {}
+    missing = 0
+    for k, day in enumerate(days, start=1):
+        outs = (by_day.get(k) or {}).get("outfits") or []
+        outs = outs if isinstance(outs, list) else []
+        for j in range(per_day):
+            what = f"day {k}" + (f" outfit {j + 1}" if per_day > 1 else "")
+            if j >= len(outs):
+                errors.append(f"{what}: missing")
+                missing += 1
+                continue
+            outfit, problems = parse_outfit(outs[j], by_ref, f"Day {k}")
+            if not outfit:
+                errors.append(f"{what}: " + "; ".join(problems))
+                missing += 1
+                continue
+            if _key(outfit) in seen:
+                errors.append(f"{what}: exactly the same as day {seen[_key(outfit)]}")
+            seen.setdefault(_key(outfit), k)
+            rule_problems = weather_problems(outfit["items"], {"summary": day.get("summary") or {}}, wardrobe)
+            if rule_problems:
+                errors.append(f"{what}: " + "; ".join(rule_problems))
+            for r in outfit["refs"]:
+                used_on.setdefault(r, set()).add(k)
+            plan[k - 1].append(outfit)
+
+    for r, on in used_on.items():
+        left = wears_left(by_ref[r])
+        if left is not None and len(on) > left:
+            errors.append(f"{r} is used on {len(on)} days but has wears_left {left}")
+            warnings.append(f"{_label(by_ref[r])}: planned for {len(on)} days, needs a wash after {left}")
+    return {"days": plan, "errors": errors, "warnings": warnings, "missing": missing}
+
+
+def packing_list(plan: list[list[dict]]) -> list[dict]:
+    """Every item used on the trip, once, in wardrobe order."""
+    seen: dict[int, dict] = {}
+    for day in plan:
+        for o in day:
+            for it in o["items"] + o["pack"]:
+                seen.setdefault(id(it), it)
+    return sort_items(list(seen.values()))
 
 
 ORDER = {"outerwear": 0, "top": 1, "dress": 2, "bottom": 3, "legwear": 4, "shoes": 5, "accessory": 6}

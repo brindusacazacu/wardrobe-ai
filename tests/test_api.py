@@ -47,6 +47,9 @@ def client(monkeypatch):
     monkeypatch.setattr(db, "get_outfit", lambda oid: outfits_store.get(oid))
     monkeypatch.setattr(db, "update_outfit", lambda oid, d: outfits_store[oid].update(d))
     monkeypatch.setattr(db, "update_item", lambda iid, d: updates.setdefault(iid, d))
+    monkeypatch.setattr(db, "worn_item_ids_on", lambda day, exclude: {
+        i for o in outfits_store.values() if o["worn"] and o["id"] != exclude and str(o.get("date")) == day
+        for i in o["item_ids"]})
     monkeypatch.setattr(weather, "get_today", lambda lat=None, lon=None, city=None: WX)
     c = TestClient(main.app)
     c.updates, c.outfits = updates, outfits_store
@@ -181,3 +184,66 @@ def test_item_update_accepts_never(client, monkeypatch):
     assert client.patch("/api/items/a", json={"wash_after": 0}).status_code == 200
     assert seen["wash_after"] == 0
     assert client.patch("/api/items/a", json={"wash_after": -1}).status_code == 422
+
+
+# ---------- trips ----------
+
+def _trip_wx(days=2):
+    from datetime import date, timedelta
+    start = date.today()
+    return {"lat": 45.6, "lon": 25.6, "label": "Brasov, Romania", "days": [
+        {"date": (start + timedelta(days=k)).isoformat(), "estimate": k > 0,
+         "summary": {"temp_min": 4, "temp_max": 8, "feels_min": 2, "feels_max": 6, "precip_prob_max": 0,
+                     "rain_hours": [], "wind_max": 5, "conditions": "overcast"}}
+        for k in range(days)]}
+
+
+def test_trip_plan_packing_and_retry(client, monkeypatch):
+    from datetime import date
+    login(client)
+    monkeypatch.setattr(weather, "get_trip", lambda lat, lon, city, start, n: _trip_wx(n))
+    calls = []
+
+    def fake_chat(prompt, history=None, max_tokens=1200):
+        calls.append(max_tokens)
+        if history is None:
+            assert "2-day trip to Brasov" in prompt and '"wears_left": 1' in prompt and "family" in prompt
+            # day 2 is missing shoes -> retry
+            raw = {"days": [{"day": 1, "outfits": [{"name": "A", "items": ["i1", "i2", "i3"]}]},
+                            {"day": 2, "outfits": [{"name": "B", "items": ["i1", "i2"]}]}]}
+        else:
+            raw = {"days": [{"day": 1, "outfits": [{"name": "A", "items": ["i1", "i2", "i3"]}]},
+                            {"day": 2, "outfits": [{"name": "B", "items": ["i3", "i1", "i2"]}]}]}
+        return raw, [{"role": "user", "content": prompt}]
+
+    monkeypatch.setattr(ai, "outfit_chat", fake_chat)
+    r = client.post("/api/trips/generate", json={"city": "Brasov", "start": date.today().isoformat(), "days": 2,
+                                                 "note": "visiting family"})
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert len(calls) == 2
+    assert [len(d["outfits"]) for d in data["days"]] == [1, 1]
+    assert data["days"][1]["estimate"] is True
+    assert [i["id"] for i in data["packing"]] == ["a", "b", "c"]
+    # jeans have 1 wear left but are planned for 2 days
+    assert any("jeans" in w for w in data["warnings"])
+    saved = client.outfits[data["days"][1]["outfits"][0]["id"]]
+    assert saved["date"] == data["days"][1]["date"] and "day 2/2" in saved["itinerary"]
+
+
+def test_trip_rejects_past_start(client):
+    login(client)
+    r = client.post("/api/trips/generate", json={"city": "X", "start": "2020-01-01", "days": 2})
+    assert r.status_code == 400
+
+
+def test_wear_same_day_counts_shared_piece_once(client, monkeypatch):
+    login(client)
+    monkeypatch.setattr(ai, "outfit_chat", lambda p, history=None: (
+        {"outfits": [{"name": "X", "items": ["i1", "i2", "i3"], "explanation": ""}]}, []))
+    first = client.post("/api/outfits/generate", json={"city": "Bucharest"}).json()["outfits"][0]["id"]
+    second = client.post("/api/outfits/generate", json={"city": "Bucharest"}).json()["outfits"][0]["id"]
+    client.post(f"/api/outfits/{first}/wear")
+    client.updates.clear()
+    client.post(f"/api/outfits/{second}/wear")
+    assert client.updates == {}  # all three pieces were already counted today

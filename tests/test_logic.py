@@ -218,3 +218,87 @@ def test_wash_never_stays_clean():
 def test_accessories_default_never():
     from app.models import default_wash_after
     assert default_wash_after("accessory") == 0
+
+
+# ---------- trips ----------
+
+def _day(feels_min=10, rain=False, estimate=False):
+    return {"date": "2026-12-10", "estimate": estimate,
+            "summary": {"temp_min": feels_min, "temp_max": feels_min + 5, "feels_min": feels_min,
+                        "conditions": "overcast", "rain_hours": [9] if rain else []}}
+
+
+def test_wears_left():
+    assert outfits.wears_left({"wash_after": 2, "wears_since_wash": 1}) == 1
+    assert outfits.wears_left({"wash_after": 0}) is None
+    assert outfits.wears_left({"wash_after": None, "wears_since_wash": 0}) == 2
+
+
+def test_build_refs_with_wears():
+    items = [dict(WARDROBE[0], wash_after=3, wears_since_wash=1), dict(WARDROBE[6], wash_after=0)]
+    compact, _ = outfits.build_refs(items, with_wears=True)
+    assert compact[0]["wears_left"] == 2 and "wears_left" not in compact[1]
+    assert "wears_left" not in outfits.build_refs(items)[0][0]
+
+
+def test_trip_prompt():
+    compact, _ = outfits.build_refs(WARDROBE)
+    p = outfits.build_trip_prompt(compact, "Cluj", [_day(rain=True), _day(estimate=True)], "beach", per_day=2)
+    assert "2-day trip to Cluj" in p and "evening outfit" in p and "beach" in p
+    assert '"rain": true' in p and '"estimate": true' in p and "exactly 2 outfit(s)" in p
+
+
+def test_check_trip_keeps_rule_breakers_and_counts_wears():
+    items = [dict(i, wash_after=2, wears_since_wash=0) for i in WARDROBE]
+    _, by_ref = outfits.build_refs(items)
+    days = [_day(feels_min=5), _day(feels_min=5), _day(feels_min=5)]
+    raw = {"days": [
+        {"day": 1, "outfits": [{"name": "A", "items": ["i1", "i3", "i4", "i5"]}]},
+        {"day": 2, "outfits": [{"name": "B", "items": ["i2", "i3", "i4"]}]},  # no coat at 5 degrees
+        {"day": 3, "outfits": [{"name": "C", "items": ["i1", "i3"]}]},  # no shoes -> unusable
+    ]}
+    res = outfits.check_trip(raw, by_ref, days)
+    assert [len(d) for d in res["days"]] == [1, 1, 0] and res["missing"] == 1
+    assert any("day 2" in e and "outerwear" in e for e in res["errors"])
+    assert any(e.startswith("day 3:") for e in res["errors"])
+    assert not res["warnings"]  # bottom i3 used on 2 days, wash_after 2: fine
+    pack = outfits.packing_list(res["days"])
+    assert [i["id"] for i in pack] == ["uuid-5", "uuid-1", "uuid-2", "uuid-3", "uuid-4"]
+
+
+def test_check_trip_wear_limit_and_missing_day():
+    items = [dict(i, wash_after=1) for i in WARDROBE]
+    _, by_ref = outfits.build_refs(items)
+    raw = {"days": [{"day": 1, "outfits": [{"name": "A", "items": ["i1", "i3", "i4"]}]},
+                    {"day": 2, "outfits": [{"name": "B", "items": ["i2", "i3", "i4"]}]}]}
+    res = outfits.check_trip(raw, by_ref, [_day(20), _day(20), _day(20)])
+    assert res["missing"] == 1 and "day 3: missing" in res["errors"]
+    assert len(res["warnings"]) == 2  # bottom and shoes each planned for 2 days with 1 wear left
+    assert outfits.check_trip({"x": 1}, by_ref, [_day()])["missing"] == 1
+
+
+def test_trip_weather_split_and_last_year():
+    from datetime import date, timedelta
+    days = [date(2026, 12, 1) + timedelta(days=k) for k in range(20)]
+    near, far = weather.split_days(days, today=date(2026, 12, 1))
+    assert len(near) == 16 and far[0] == date(2026, 12, 17)
+    assert weather.last_year(date(2028, 2, 29)) == date(2027, 2, 28)
+
+
+def test_get_trip_uses_forecast_and_archive(monkeypatch):
+    from datetime import date, timedelta
+    calls = []
+
+    def fake_fetch(url, lat, lon, start, end, hourly):
+        calls.append((url, start, end))
+        days = [start + timedelta(days=k) for k in range((end - start).days + 1)]
+        times = [f"{d.isoformat()}T{h:02d}:00" for d in days for h in range(24)]
+        n = len(times)
+        return {"hourly": {"time": times, "temperature_2m": [10.0] * n, "apparent_temperature": [8.0] * n,
+                           "precipitation": [0.0] * n, "weather_code": [3] * n, "wind_speed_10m": [5.0] * n}}
+
+    monkeypatch.setattr(weather, "_fetch_range", fake_fetch)
+    t = weather.get_trip(1.0, 2.0, None, date(2026, 12, 14), 5, today=date(2026, 12, 1))
+    assert [d["estimate"] for d in t["days"]] == [False, False, False, True, True]
+    assert t["days"][0]["summary"]["feels_min"] == 8
+    assert calls[1][0] == weather.ARCHIVE_URL and calls[1][1] == date(2025, 12, 17)

@@ -162,6 +162,7 @@ nav.tabs a.active { color: var(--accent); }
 .collage .main img.shoes { max-height: 80px; }
 .collage .side img { max-height: 120px; }
 .tryon-img { width: 100%; border-radius: 14px; display: block; }
+.outfit .kicker { font-size: .75rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--accent); }
 .pack { display: flex; align-items: center; gap: 8px; margin: -2px 0 10px; flex-wrap: wrap; }
 .pack img { width: 44px; height: 44px; object-fit: contain; background: var(--surface-2); border-radius: 10px; padding: 3px; }
 
@@ -240,3 +241,23 @@ nav.tabs a.active { color: var(--accent); }
 
 .empty { text-align: center; padding: 32px 16px; color: var(--muted); }
 .login-wrap { min-height: 80vh; display: flex; flex-direction: column; justify-content: center; }
+
+/* trip */
+.trip-day { margin-top: 18px; }
+.trip-day h2 { margin: 0; }
+.trip-day > p { margin: 2px 0 8px; }
+.packlist { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+@media (min-width: 520px) { .packlist { grid-template-columns: repeat(6, 1fr); } }
+.packlist button {
+  position: relative; font: inherit; color: inherit; cursor: pointer;
+  background: var(--surface-2); border: 0; border-radius: 12px; padding: 6px;
+  display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0;
+}
+.packlist img { width: 100%; aspect-ratio: 1; object-fit: contain; }
+.packlist span { font-size: .7rem; color: var(--muted); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.packlist button.packed img { opacity: .3; }
+.packlist button.packed::after {
+  content: "✓"; position: absolute; top: 4px; right: 6px; font-weight: 700; color: var(--ok);
+}
+.warnings { margin: 10px 0 0; padding: 0; list-style: none; color: var(--muted); }
+.warnings li + li { margin-top: 4px; }

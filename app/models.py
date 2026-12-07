@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -92,6 +93,16 @@ class GenerateRequest(BaseModel):
     slots: list[Slot] = Field(default_factory=list)
     note: str = ""
     exclude_item_ids: list[str] = Field(default_factory=list)
+
+
+class TripRequest(BaseModel):
+    lat: float | None = None
+    lon: float | None = None
+    city: str | None = None
+    start: date
+    days: int = Field(3, ge=1, le=14)
+    per_day: int = Field(1, ge=1, le=2)  # 2 = a daytime and an evening outfit
+    note: str = ""
 
 
 class LoginRequest(BaseModel):

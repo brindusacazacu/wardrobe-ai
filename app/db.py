@@ -141,6 +141,14 @@ def recent_worn_item_ids(days: int) -> set[str]:
     return {i for r in rows for i in (r.get("item_ids") or [])}
 
 
+def worn_item_ids_on(day: str, exclude_outfit_id: str) -> set[str]:
+    """Items already counted as worn on that date by another outfit (e.g. day + evening outfit)."""
+    rows = (
+        sb().table("outfits").select("id,item_ids").eq("worn", True).eq("date", day).execute().data or []
+    )
+    return {i for r in rows if r["id"] != exclude_outfit_id for i in (r.get("item_ids") or [])}
+
+
 def worn_history(limit: int = 14) -> list[dict]:
     return (
         sb().table("outfits").select("*").eq("worn", True)
