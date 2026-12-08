@@ -27,6 +27,10 @@ except Exception:  # pragma: no cover - optional
 
 _session = None
 _session_lock = threading.Lock()
+# One background removal at a time: each run briefly needs ~250 MB on top of the app, so two
+# at once (several uploads, or a retry while the first is still running) would exceed 512 MB
+# and the server would be killed (502 Bad Gateway).
+_run_lock = threading.Lock()
 
 
 def load_image(data: bytes, max_side: int = 2048) -> Image.Image:
@@ -102,6 +106,7 @@ def _session_for_model():
 
             so = ort.SessionOptions()
             so.enable_cpu_mem_arena = False  # keep memory low
+            so.enable_mem_pattern = False  # no big up-front buffer: ~100 MB lower peak
             so.intra_op_num_threads = 1
             _session = ort.InferenceSession(
                 str(ensure_model(get_settings().rembg_model)), so, providers=["CPUExecutionProvider"]
@@ -117,7 +122,8 @@ def _predict_mask(img: Image.Image) -> Image.Image:
     x = x / max(float(x.max()), 1e-6)
     x = (x - np.array(_MEAN, np.float32)) / np.array(_STD, np.float32)
     x = x.transpose(2, 0, 1)[None].astype(np.float32)
-    pred = sess.run(None, {sess.get_inputs()[0].name: x})[0][0, 0]
+    with _run_lock:
+        pred = sess.run(None, {sess.get_inputs()[0].name: x})[0][0, 0]
     pred = (pred - pred.min()) / max(float(pred.max() - pred.min()), 1e-6)
     return Image.fromarray((pred * 255).astype(np.uint8)).resize(img.size, Image.LANCZOS)
 
