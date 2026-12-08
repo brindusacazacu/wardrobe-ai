@@ -49,6 +49,17 @@ def remove_files(paths: list[str]) -> None:
         _bucket().remove(paths)
 
 
+def list_folder(path: str) -> list[dict]:
+    """Every entry directly inside a storage folder (sub-folders have no `id`)."""
+    out, offset, page = [], 0, 1000
+    while True:
+        rows = _bucket().list(path, {"limit": page, "offset": offset}) or []
+        out += rows
+        if len(rows) < page:
+            return out
+        offset += page
+
+
 def signed_urls(paths: list[str]) -> dict[str, str]:
     """Signed URLs for private files, cached until shortly before they expire."""
     s = get_settings()
@@ -87,6 +98,12 @@ def list_items(category: str | None = None, clean: bool | None = None) -> list[d
     if clean is not None:
         q = q.eq("is_clean", clean)
     return q.execute().data or []
+
+
+def item_file_paths() -> set[str]:
+    """All storage paths that a saved item points at."""
+    rows = sb().table("items").select("image_path,cutout_path").execute().data or []
+    return {p for r in rows for p in (r.get("image_path"), r.get("cutout_path")) if p}
 
 
 def get_items(ids: list[str]) -> list[dict]:

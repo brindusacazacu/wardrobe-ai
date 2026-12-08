@@ -223,6 +223,7 @@ nav.tabs a.active { color: var(--accent); }
 .drop input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .pending { display: flex; gap: 12px; align-items: center; }
 .pending img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; }
+.card.fade-out { opacity: 0; transition: opacity .4s ease; }
 
 .spinner {
   width: 20px; height: 20px; border-radius: 50%;

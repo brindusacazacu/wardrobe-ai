@@ -69,6 +69,12 @@ class ItemCreate(GarmentTags):
     wash_after: int = Field(2, ge=0, le=30)  # 0 = never goes to the laundry
 
 
+class UploadDiscard(BaseModel):
+    """Photos from /api/items/analyze that the user threw away instead of saving."""
+    image_path: str
+    cutout_path: str | None = None
+
+
 class ItemUpdate(BaseModel):
     category: Category | None = None
     subcategory: str | None = None

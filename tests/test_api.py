@@ -247,3 +247,44 @@ def test_wear_same_day_counts_shared_piece_once(client, monkeypatch):
     client.updates.clear()
     client.post(f"/api/outfits/{second}/wear")
     assert client.updates == {}  # all three pieces were already counted today
+
+
+UP = "items/0b6f1f3e-9a1c-4a51-8f62-3c2a3f5e9d10"
+
+
+def test_discard_deletes_unsaved_upload(client, monkeypatch):
+    removed = []
+    monkeypatch.setattr(db, "item_file_paths", lambda: {"items/a/photo.jpg"})
+    monkeypatch.setattr(db, "remove_files", lambda paths: removed.extend(paths))
+    login(client)
+    r = client.post("/api/items/discard", json={"image_path": f"{UP}/photo.jpg", "cutout_path": f"{UP}/cutout.png"})
+    assert r.status_code == 200 and removed == [f"{UP}/photo.jpg", f"{UP}/cutout.png"]
+
+
+def test_discard_refuses_saved_or_foreign_paths(client, monkeypatch):
+    removed = []
+    monkeypatch.setattr(db, "item_file_paths", lambda: {f"{UP}/photo.jpg"})
+    monkeypatch.setattr(db, "remove_files", lambda paths: removed.extend(paths))
+    login(client)
+    assert client.post("/api/items/discard", json={"image_path": f"{UP}/photo.jpg"}).status_code == 409
+    assert client.post("/api/items/discard", json={"image_path": "outfits/x/tryon.jpg"}).status_code == 400
+    assert client.post("/api/items/discard", json={"image_path": f"{UP}/../../x.jpg"}).status_code == 400
+    assert removed == []
+
+
+def test_sweep_removes_only_old_unreferenced_folders(monkeypatch):
+    old, new = "2026-12-01T10:00:00.000Z", "2099-01-01T10:00:00.000Z"
+    tree = {
+        "items": [{"name": "saved", "id": None}, {"name": "orphan", "id": None},
+                  {"name": "fresh", "id": None}, {"name": ".emptyFolderPlaceholder", "id": "f"}],
+        "items/saved": [{"name": "photo.jpg", "id": "1", "created_at": old}],
+        "items/orphan": [{"name": "photo.jpg", "id": "2", "created_at": old},
+                         {"name": "cutout.png", "id": "3", "created_at": old}],
+        "items/fresh": [{"name": "photo.jpg", "id": "4", "created_at": new}],
+    }
+    removed = []
+    monkeypatch.setattr(db, "item_file_paths", lambda: {"items/saved/photo.jpg"})
+    monkeypatch.setattr(db, "list_folder", lambda path: tree.get(path, []))
+    monkeypatch.setattr(db, "remove_files", lambda paths: removed.extend(paths))
+    assert main.sweep_orphan_photos() == 1
+    assert removed == ["items/orphan/photo.jpg", "items/orphan/cutout.png"]

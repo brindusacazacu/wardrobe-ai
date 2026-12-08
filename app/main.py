@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import hmac
 import logging
+import re
+import threading
 import time
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
@@ -16,7 +18,7 @@ from postgrest.exceptions import APIError
 from . import ai, db, images, laundry, outfits, tryon, weather
 from .config import get_settings
 from .models import (GarmentTags, GenerateRequest, ItemCreate, ItemUpdate, LoginRequest, TripRequest,
-                     default_wash_after)
+                     UploadDiscard, default_wash_after)
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("dulap")
@@ -202,8 +204,74 @@ def _store_photo(img) -> tuple[str, str | None]:
     return image_path, cutout_path
 
 
+# ---- clean-up of photos that never became an item ----
+
+UPLOAD_PATH = re.compile(r"items/[0-9a-f-]{36}/(photo\.jpg|cutout\.png)")
+ORPHAN_AGE = timedelta(hours=24)  # an analysed photo may wait this long for its "Save"
+SWEEP_EVERY = 12 * 3600
+_sweep = {"last": 0.0}
+_sweep_lock = threading.Lock()
+
+
+def _stamp(value: str | None) -> datetime | None:
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")) if value else None
+    except ValueError:
+        return None
+
+
+def sweep_orphan_photos() -> int:
+    """Delete upload folders that no item points at and that are older than ORPHAN_AGE.
+    Catches photos left behind when the Add page was closed without Save or Discard."""
+    used = {p.rsplit("/", 1)[0] for p in db.item_file_paths()}
+    cutoff = datetime.now(timezone.utc) - ORPHAN_AGE
+    removed = 0
+    for entry in db.list_folder("items"):
+        folder = f"items/{entry['name']}"
+        if entry.get("id") is not None or folder in used:  # a loose file, or a saved item's folder
+            continue
+        files = db.list_folder(folder)
+        stamps = [_stamp(f.get("created_at")) for f in files]
+        if not files or any(t is None or t > cutoff for t in stamps):
+            continue
+        db.remove_files([f"{folder}/{f['name']}" for f in files])
+        removed += 1
+    return removed
+
+
+def _maybe_sweep() -> None:
+    """Run the sweep in the background, at most every SWEEP_EVERY seconds."""
+    with _sweep_lock:
+        if time.time() - _sweep["last"] < SWEEP_EVERY:
+            return
+        _sweep["last"] = time.time()
+
+    def run():
+        try:
+            n = sweep_orphan_photos()
+            if n:
+                log.info("Removed %d unsaved photo upload(s)", n)
+        except Exception:
+            log.warning("Orphan photo sweep failed", exc_info=True)
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+@app.post("/api/items/discard")
+def discard_upload(body: UploadDiscard):
+    """Delete the photos of an analysed garment the user chose not to save."""
+    paths = [p for p in (body.image_path, body.cutout_path) if p]
+    if not all(UPLOAD_PATH.fullmatch(p) for p in paths):
+        raise HTTPException(400, "Not an uploaded photo")
+    if set(paths) & db.item_file_paths():
+        raise HTTPException(409, "This photo belongs to a saved item")
+    db.remove_files(paths)
+    return {"ok": True}
+
+
 @app.post("/api/items/analyze")
 def analyze_item(file: UploadFile = File(...)):
+    _maybe_sweep()
     img = _read_image(file)
     warning = None
     try:

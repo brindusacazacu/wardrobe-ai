@@ -4,17 +4,20 @@ nav("add");
 registerSW();
 
 const queue = document.getElementById("queue");
+const SAVED_FADE_MS = 4000; // "✓ Saved" cards clear themselves after this long
 let chain = Promise.resolve(); // analyze photos one at a time (gentle on free API limits)
 
 function onFiles(e) {
   const files = [...e.target.files];
   e.target.value = "";
   files.forEach((f) => {
+    // camera photos are several MB each: the preview is let go as soon as the analysis is done
+    const preview = URL.createObjectURL(f);
     const card = h(`<div class="card"><div class="pending">
-      <img src="${URL.createObjectURL(f)}" alt=""><div class="spinner"></div>
+      <img src="${preview}" alt=""><div class="spinner"></div>
       <span class="muted">Waiting…</span></div></div>`);
     queue.prepend(card);
-    chain = chain.then(() => analyze(f, card));
+    chain = chain.then(() => analyze(f, card)).finally(() => URL.revokeObjectURL(preview));
   });
 }
 
@@ -75,13 +78,21 @@ function review(res, card) {
   body.querySelector(".form").append(form.el);
   card.append(body);
 
-  body.querySelector("[data-a=skip]").addEventListener("click", () => card.remove());
+  body.querySelector("[data-a=skip]").addEventListener("click", () => {
+    card.remove();
+    // the photos were already uploaded during analysis: delete them too
+    api("/api/items/discard", { json: { image_path: res.image_path, cutout_path: res.cutout_path } }).catch(() => {});
+  });
   body.querySelector("[data-a=save]").addEventListener("click", async (e) => {
     e.target.disabled = true;
     try {
       const item = await api("/api/items", { json: { ...form.values(), image_path: res.image_path, cutout_path: res.cutout_path } });
       card.innerHTML = "";
       card.append(h(`<div class="pending"><img src="${esc(item.cutout_url)}" alt=""><span>✓ Saved: ${esc([item.color, item.subcategory || item.category].filter(Boolean).join(" "))}</span></div>`));
+      setTimeout(() => {
+        card.classList.add("fade-out");
+        setTimeout(() => card.remove(), 400);
+      }, SAVED_FADE_MS);
     } catch (err) { e.target.disabled = false; toast(err.message, true); }
   });
 }
