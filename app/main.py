@@ -275,7 +275,7 @@ def analyze_item(file: UploadFile = File(...)):
     img = _read_image(file)
     warning = None
     try:
-        tags = ai.tag_garment(images.to_jpeg(img, max_side=1024)).model_dump()
+        tags = ai.tag_garment(images.to_jpeg(img, max_side=ai.TAG_IMAGE_SIDE)).model_dump()
     except ai.AIError as e:
         warning = f"AI tagging failed, please fill in the details yourself. ({e})"
         tags = GarmentTags().model_dump()  # defaults – user fills them in

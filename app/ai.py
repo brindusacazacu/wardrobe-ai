@@ -48,18 +48,38 @@ def parse_json(text: str) -> dict:
     raise AIError("Model did not return valid JSON")
 
 
-_WAIT_RE = re.compile(r"try again in (?:(\d+)m)?([\d.]+)(ms|s)", re.I)
+_WAIT_RE = re.compile(r"try again in (?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)(ms|s))?", re.I)
 MAX_RATE_LIMIT_WAIT = 30.0  # seconds we are willing to wait in total for a free-tier rate limit
 
 
 def rate_limit_wait(message: str) -> float | None:
-    """'... Please try again in 1m2.5s' -> 62.5 ; '420ms' -> 0.42 ; no hint -> None."""
+    """'... try again in 1m2.5s' -> 62.5 ; '1h2m' -> 3720 ; '420ms' -> 0.42 ; no hint -> None."""
     m = _WAIT_RE.search(message or "")
-    if not m:
+    if not m or not any(m.groups()):
         return None
-    minutes = int(m.group(1) or 0)
-    value = float(m.group(2))
-    return minutes * 60 + (value / 1000 if m.group(3).lower() == "ms" else value)
+    hours, minutes = int(m.group(1) or 0), int(m.group(2) or 0)
+    value = float(m.group(3) or 0)
+    secs = value / 1000 if (m.group(4) or "").lower() == "ms" else value
+    return hours * 3600 + minutes * 60 + secs
+
+
+def _human_wait(seconds: float | None) -> str:
+    """62.5 -> '~2 min' ; 3900 -> '~1 h 5 min' ; None or under a minute -> 'a minute'."""
+    if not seconds or seconds <= 60:
+        return "a minute"
+    minutes = int(-(-seconds // 60))  # round up
+    if minutes < 60:
+        return f"~{minutes} min"
+    h, m = divmod(minutes, 60)
+    return f"~{h} h {m} min" if m else f"~{h} h"
+
+
+def rate_limit_message(message: str) -> str:
+    """Tell the user which free-plan limit was hit and how long it lasts."""
+    wait = _human_wait(rate_limit_wait(message))
+    if re.search(r"per day|(TPD|RPD)", message or "", re.I):
+        return f"Daily AI limit reached (free plan). Please try again in {wait}."
+    return f"The AI is busy (free plan limit). Please try again in {wait}."
 
 
 def _chat_json(model: str, messages: list[dict], temperature: float, max_tokens: int = 1200) -> dict:
@@ -80,13 +100,20 @@ def _chat_json(model: str, messages: list[dict], temperature: float, max_tokens:
             wait = rate_limit_wait(str(e))
             wait = 5.0 if wait is None else wait + 0.5
             if waited + wait > MAX_RATE_LIMIT_WAIT:
-                raise AIError("The AI is busy (free plan limit). Please try again in a minute.") from e
+                log.warning("Rate limited: %s", e)
+                raise AIError(rate_limit_message(str(e))) from e
             log.info("Rate limited, waiting %.1fs", wait)
             time.sleep(wait)
             waited += wait
         except Exception as e:  # network, bad model name...
             log.exception("LLM call failed")
             raise AIError(f"AI request failed: {e}") from e
+
+
+# The tag JSON is ~150 tokens. Groq checks the free per-minute/per-day budgets against prompt + max_tokens,
+# so asking for less room than the 1200 default lets more photos through.
+TAG_MAX_TOKENS = 400
+TAG_IMAGE_SIDE = 768  # plenty for category/colour/pattern; image tokens grow with pixel count
 
 
 def tag_garment(jpeg_bytes: bytes) -> GarmentTags:
@@ -102,6 +129,7 @@ def tag_garment(jpeg_bytes: bytes) -> GarmentTags:
             ]},
         ],
         temperature=0.1,
+        max_tokens=TAG_MAX_TOKENS,
     )
     return GarmentTags.model_validate(raw)
 

@@ -202,6 +202,18 @@ def test_rate_limit_wait_parsing():
     assert rate_limit_wait("Please try again in 7.5s. Need more") == 7.5
     assert rate_limit_wait("try again in 1m2.5s") == 62.5
     assert rate_limit_wait("something else") is None
+    assert rate_limit_wait("Please try again in 12m0.576s.") == 720.576
+    assert rate_limit_wait("Please try again in 1h2m3s.") == 3723
+    assert rate_limit_wait("Please try again in 5m.") == 300
+
+
+def test_rate_limit_message_names_the_limit():
+    from app.ai import rate_limit_message
+    daily = ("Rate limit reached for model `m` on tokens per day (TPD): Limit 200000, Used 199090, "
+             "Requested 2578. Please try again in 12m0.576s.")
+    assert rate_limit_message(daily) == "Daily AI limit reached (free plan). Please try again in ~13 min."
+    assert rate_limit_message("on requests per day (RPD) ... try again in 1h2m3s") ==         "Daily AI limit reached (free plan). Please try again in ~1 h 3 min."
+    assert rate_limit_message("on tokens per minute (TPM) ... try again in 7.5s") ==         "The AI is busy (free plan limit). Please try again in a minute."
 
 
 def test_default_wash_after():
