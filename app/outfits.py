@@ -100,7 +100,7 @@ def validate_outfit(refs: list[str], by_ref: dict[str, dict]) -> list[str]:
     return problems
 
 
-SKIRTISH = ("skirt", "skort", "shorts")
+SKIRTISH = ("skirt", "skort", "shorts", "culotte")  # "skirt" also matches pants-skirt / skirt pants
 
 
 def _bare_legs(items: list[dict]) -> bool:

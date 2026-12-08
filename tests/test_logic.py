@@ -208,6 +208,7 @@ def test_default_wash_after():
     from app.models import default_wash_after
     assert default_wash_after("shoes") == 15 and default_wash_after("outerwear") == 10
     assert default_wash_after("top") == 2 and default_wash_after("legwear") == 1
+    assert default_wash_after("bottom") == 5
 
 
 def test_wash_never_stays_clean():

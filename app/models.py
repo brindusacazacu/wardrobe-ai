@@ -8,7 +8,7 @@ STYLES = ("casual", "office", "sport", "elegant")
 CATEGORIES = ("top", "bottom", "dress", "outerwear", "shoes", "legwear", "accessory")
 
 
-WASH_AFTER_DEFAULTS = {"shoes": 15, "outerwear": 10, "accessory": 0, "legwear": 1}  # 0 = never
+WASH_AFTER_DEFAULTS = {"shoes": 15, "outerwear": 10, "bottom": 5, "accessory": 0, "legwear": 1}  # 0 = never
 
 
 def default_wash_after(category: str) -> int:
@@ -35,7 +35,8 @@ class GarmentTags(BaseModel):
         aliases = {
             "shirt": "top", "t-shirt": "top", "sweater": "top", "blouse": "top", "tops": "top",
             "pants": "bottom", "trousers": "bottom", "jeans": "bottom", "skirt": "bottom",
-            "shorts": "bottom", "bottoms": "bottom",
+            "shorts": "bottom", "bottoms": "bottom", "skort": "bottom", "pants-skirt": "bottom",
+            "pant skirt": "bottom", "skirt pants": "bottom", "culottes": "bottom",
             "jacket": "outerwear", "coat": "outerwear",
             "shoe": "shoes", "footwear": "shoes", "boots": "shoes", "sneakers": "shoes",
             "tights": "legwear", "pantyhose": "legwear", "stockings": "legwear", "socks": "legwear",

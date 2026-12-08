@@ -4,7 +4,7 @@ and describe it for a wardrobe database. Answer ONLY with a JSON object, no pros
 TAG_USER = """Describe the main clothing item in this photo. Return JSON with exactly these keys:
 {
   "category": one of "top" | "bottom" | "dress" | "outerwear" | "shoes" | "legwear" | "accessory",
-  "subcategory": short noun, e.g. "t-shirt", "shirt", "sweater", "hoodie", "jeans", "chinos", "skirt",
+  "subcategory": short noun, e.g. "t-shirt", "shirt", "sweater", "hoodie", "jeans", "chinos", "skirt", "skort",
                  "blazer", "trench coat", "puffer jacket", "sneakers", "ankle boots", "tights", "knee socks", "scarf", "bag",
   "color": main color(s) in plain English, e.g. "navy", "cream and black",
   "pattern": "solid" | "striped" | "checked" | "floral" | "print" | "other",
@@ -16,6 +16,7 @@ TAG_USER = """Describe the main clothing item in this photo. Return JSON with ex
 Rules: "top" = anything worn on the torso under a coat (incl. sweaters, cardigans, shirts).
 "outerwear" = jackets, coats, blazers worn as the outer layer. "dress" also covers jumpsuits.
 "legwear" = tights, pantyhose, stockings, knee-high socks (NOT leggings, which are a "bottom").
+A skort (pants-skirt: shorts that look like a skirt) or culottes is a "bottom" with subcategory "skort" or "culottes".
 For legwear, warmth follows thickness: sheer 15-20 den = 1, 40-60 den = 2-3, opaque/wool/thermal 80+ den = 4-5."""
 
 
@@ -34,7 +35,7 @@ OUTFIT_RULES = """Rules:
    with warmth 1-2, bottoms and dresses with warmth 1-3 (no turtlenecks, knits or wool).
    If the coldest feels-like temperature is below 12°C, EVERY outfit must include an "outerwear" item
    (when the wardrobe has one).
-3. LEGS: legwear goes only with a skirt, shorts or a dress (never with trousers or jeans).
+3. LEGS: legwear goes only with a skirt (incl. skort / pants-skirt, culottes), shorts or a dress (never with trousers or jeans).
    When an outfit has a skirt, shorts or a dress and the coldest feels-like temperature is below 15°C,
    it MUST include legwear (when the wardrobe has some); below 5°C choose the warmest legwear available.
    When the coldest feels-like temperature is 18°C or more, NO legwear at all.
