@@ -192,16 +192,20 @@ export function askChoice({ title, message, buttons, cancelValue = null }) {
 
 /** Downscale a camera photo in the browser before upload (also converts HEIC on iPhone). */
 export async function shrinkImage(file, maxSide = 1600) {
-  try {
-    const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
-    const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
-    const c = document.createElement("canvas");
-    c.width = Math.round(bmp.width * scale);
-    c.height = Math.round(bmp.height * scale);
-    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
-    const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.88));
-    return blob || file;
-  } catch {
-    return file; // let the server handle it
+  // decoding can fail for a moment right after a camera shot, so try a few times
+  for (let i = 0; i < 3; i++) {
+    try {
+      const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+      const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(bmp.width * scale);
+      c.height = Math.round(bmp.height * scale);
+      c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+      bmp.close?.();
+      const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.88));
+      if (blob) return blob;
+    } catch { /* try again */ }
+    await new Promise((r) => setTimeout(r, 500 * (i + 1)));
   }
+  return file; // let the server handle it
 }

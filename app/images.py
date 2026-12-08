@@ -29,9 +29,15 @@ _session = None
 _session_lock = threading.Lock()
 
 
-def load_image(data: bytes) -> Image.Image:
+def load_image(data: bytes, max_side: int = 2048) -> Image.Image:
+    """Decode and shrink right away: a full-size phone photo (12+ MP) would otherwise use
+    ~50 MB per copy, a lot on a 512 MB server."""
     img = Image.open(io.BytesIO(data))
+    if img.format == "JPEG":
+        img.draft("RGB", (max_side, max_side))  # decode JPEGs at reduced size (cheap)
     img = ImageOps.exif_transpose(img)
+    if max(img.size) > max_side:
+        img.thumbnail((max_side, max_side), Image.LANCZOS)
     return img
 
 

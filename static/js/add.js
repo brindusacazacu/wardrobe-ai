@@ -18,14 +18,42 @@ function onFiles(e) {
   });
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// A photo just taken with the camera is sometimes still being written when the browser hands it
+// over: reading or uploading it right away fails. Copy it into memory, retrying for a few seconds.
+async function readPhoto(file) {
+  for (let i = 0; ; i++) {
+    try {
+      const buf = await file.arrayBuffer();
+      if (buf.byteLength > 0) return new Blob([buf], { type: file.type || "image/jpeg" });
+    } catch (e) { if (i >= 5) throw e; }
+    if (i >= 5) return file;
+    await sleep(600 * (i + 1));
+  }
+}
+
+// Network hiccups and a server that is waking up are retried automatically before asking the user.
+const transient = (e) => /connection|restarting|waking|busy/i.test(e.message || "");
+
+async function upload(blob) {
+  for (let i = 0; ; i++) {
+    const fd = new FormData();
+    fd.append("file", blob, "photo.jpg");
+    try {
+      return await api("/api/items/analyze", { method: "POST", body: fd });
+    } catch (e) {
+      if (i >= 3 || !transient(e)) throw e;
+      await sleep(3000 * (i + 1));
+    }
+  }
+}
+
 async function analyze(file, card) {
   card.querySelector(".muted").textContent = "Removing background & tagging…";
   try {
-    const blob = await shrinkImage(file);
-    const fd = new FormData();
-    fd.append("file", blob, "photo.jpg");
-    const res = await api("/api/items/analyze", { method: "POST", body: fd });
-    review(res, card);
+    const blob = await shrinkImage(await readPhoto(file));
+    review(await upload(blob), card);
   } catch (e) {
     card.innerHTML = "";
     card.append(h(`<div class="row"><span class="grow">⚠️ ${esc(e.message)}</span></div>`));
