@@ -118,6 +118,12 @@ def test_parse_slot_hours():
     assert weather.parse_slot_hours("18:30") == (18, 20)
     assert weather.parse_slot_hours("all day") is None
     assert weather.parse_slot_hours("22-02") == (22, 22)
+    # typed on a phone number pad, which has no ":" or "-"
+    assert weather.parse_slot_hours("16.00,20.00") == (16, 20)
+    assert weather.parse_slot_hours("16,20") == (16, 20)
+    assert weather.parse_slot_hours("1600 2000") == (16, 20)
+    assert weather.parse_slot_hours("9.30 - 11") == (9, 11)
+    assert weather.parse_slot_hours("25:00") is None
 
 
 def test_slot_weather():

@@ -84,7 +84,7 @@ def test_generate_with_retry(client, monkeypatch):
     def fake_chat(prompt, history=None):
         calls.append(history)
         if history is None:
-            assert '"recent": true' in prompt and "office" in prompt and "uuid" not in prompt
+            assert "|recent" in prompt and "office" in prompt and "uuid" not in prompt
             raw = {"outfits": [{"name": "Bad", "items": ["i1", "i2"], "explanation": "no shoes"}]}
         else:
             assert "shoes" in history[-1]["content"]
@@ -207,7 +207,7 @@ def test_trip_plan_packing_and_retry(client, monkeypatch):
     def fake_chat(prompt, history=None, max_tokens=1200):
         calls.append(max_tokens)
         if history is None:
-            assert "2-day trip to Brasov" in prompt and '"wears_left": 1' in prompt and "family" in prompt
+            assert "2-day trip to Brasov" in prompt and "wears_left=1" in prompt and "family" in prompt
             # day 2 is missing shoes -> retry
             raw = {"days": [{"day": 1, "outfits": [{"name": "A", "items": ["i1", "i2", "i3"]}]},
                             {"day": 2, "outfits": [{"name": "B", "items": ["i1", "i2"]}]}]}

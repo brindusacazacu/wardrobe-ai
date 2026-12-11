@@ -8,7 +8,7 @@ import logging
 import re
 import time
 
-from openai import OpenAI, RateLimitError
+from openai import APIStatusError, OpenAI, RateLimitError
 
 from .config import get_settings
 from .models import GarmentTags
@@ -105,6 +105,13 @@ def _chat_json(model: str, messages: list[dict], temperature: float, max_tokens:
             log.info("Rate limited, waiting %.1fs", wait)
             time.sleep(wait)
             waited += wait
+        except APIStatusError as e:
+            if e.status_code == 413:  # one request bigger than the free plan's per-minute token budget
+                log.warning("Request too large: %s", e)
+                raise AIError("Too much for the free AI plan in one go. Try again with fewer activities or a "
+                              "shorter note, or upgrade the Groq plan.") from e
+            log.exception("LLM call failed")
+            raise AIError(f"AI request failed: {e}") from e
         except Exception as e:  # network, bad model name...
             log.exception("LLM call failed")
             raise AIError(f"AI request failed: {e}") from e

@@ -40,7 +40,7 @@ OUTFIT_RULES = """Rules:
    it MUST include legwear (when the wardrobe has some); below 5°C choose the warmest legwear available.
    When the coldest feels-like temperature is 18°C or more, NO legwear at all.
 4. RAIN: if rain probability is >= 40% at any hour, every outfit must include something waterproof
-   (shoes and/or outerwear marked "waterproof": true), when the wardrobe has such items.
+   (shoes and/or outerwear with the "waterproof" flag), when the wardrobe has such items.
 5. DRESS CODE: for the office / work / meetings, the top, bottom (or dress) and shoes should be pieces
    with "office" or "elegant" in styles when the wardrobe has them; avoid sport pieces, shorts, sandals
    and flip-flops at the office. Dinner out -> smart or elegant. If activities conflict, choose
@@ -50,7 +50,7 @@ OUTFIT_RULES = """Rules:
    "pack" must not repeat items already in "items". Leave "pack" empty when nothing needs packing.
 7. Colors must work together (neutrals + max one or two accent colors; avoid clashing patterns).
    Describe colors exactly as listed in the wardrobe.
-8. Avoid items marked "recent": true unless there is no alternative.
+8. Avoid items with the "recent" flag unless there is no alternative.
 9. The outfits must be clearly different from each other (not just one swapped accessory)."""
 
 OUTFIT_FORMAT = """Return JSON exactly like:
@@ -58,14 +58,14 @@ OUTFIT_FORMAT = """Return JSON exactly like:
   {"name": "short catchy name", "items": ["i3", "i12", "i7"], "pack": [],
    "explanation": "max 2 short sentences (under 40 words): why it fits the weather and activities."}
 ]}
-Use only item refs from the wardrobe list (the "ref" field)."""
+Use only item refs from the wardrobe list (the "ref" column)."""
 
 TRIP_RULES = """Trip rules (they replace rules 8 and 9):
 A. PACK LIGHT: build a small capsule that mixes and matches. Reuse outerwear, shoes, bottoms and
    accessories across days as much as the weather allows; vary the tops more. Keep colors coordinated
    so the pieces combine.
-B. "wears_left" = on how many more days the item can be worn before it needs washing. Never use an item
-   on more days than its wears_left. Items without "wears_left" can be reused on any number of days.
+B. The "wears_left=N" flag = on how many more days the item can be worn before it needs washing. Never use an item
+   on more days than its wears_left. Items without that flag can be reused on any number of days.
 C. Each day follows that day's weather (rules 1-4 apply per day). "estimate": true means the weather is
    last year's for that date: allow a layer that can be taken off. "rain": true means rain is likely.
 D. The first and last day are usually travel days: prefer comfortable pieces then.

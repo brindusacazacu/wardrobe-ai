@@ -41,6 +41,24 @@ def build_refs(items: list[dict], with_wears: bool = False) -> tuple[list[dict],
     return compact, by_ref
 
 
+def wardrobe_table(compact_items: list[dict]) -> str:
+    """One line per item instead of JSON objects: repeating the keys on every item cost ~3x the tokens,
+    and Groq's free tier refuses any single request over its per-minute budget (413)."""
+    lines = ["ref|cat|type|color|pattern|warmth|styles|flags"]
+    for c in compact_items:
+        flags = []
+        if c.get("waterproof"):
+            flags.append("waterproof")
+        if c.get("recent"):
+            flags.append("recent")
+        if c.get("wears_left") is not None:
+            flags.append(f"wears_left={c['wears_left']}")
+        cells = [c["ref"], c.get("cat") or "", c.get("type") or "", c.get("color") or "", c.get("pattern") or "",
+                 str(c.get("warmth") or ""), ",".join(c.get("styles") or []), " ".join(flags)]
+        lines.append("|".join(str(x).replace("|", "/").replace("\n", " ") for x in cells))
+    return "\n".join(lines)
+
+
 def build_outfit_prompt(
     compact_items: list[dict],
     weather: dict,
@@ -65,7 +83,7 @@ def build_outfit_prompt(
     ]
     if note.strip():
         parts.append("USER WISH: " + note.strip())
-    parts.append("WARDROBE (clean items only): " + json.dumps(compact_items, ensure_ascii=False))
+    parts.append("WARDROBE (clean items only, one per line):\n" + wardrobe_table(compact_items))
     parts.append(OUTFIT_RULES)
     parts.append(OUTFIT_FORMAT)
     return "\n\n".join(parts)
@@ -218,7 +236,7 @@ def build_trip_prompt(compact_items: list[dict], label: str, days: list[dict], n
     ]
     if note.strip():
         parts.append("ABOUT THE TRIP: " + note.strip())
-    parts.append("WARDROBE (clean items only): " + json.dumps(compact_items, ensure_ascii=False))
+    parts.append("WARDROBE (clean items only, one per line):\n" + wardrobe_table(compact_items))
     parts.append(OUTFIT_RULES)
     parts.append(TRIP_RULES)
     parts.append(TRIP_FORMAT.replace("{N}", str(per_day)))

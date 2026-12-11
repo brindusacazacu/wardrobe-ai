@@ -82,6 +82,22 @@ $("cityForm").addEventListener("submit", (e) => {
 });
 
 // ---------- itinerary ----------
+// Phone number pads have no ":" or "-", so accept "16.00,20.00", "16 20", "1600-2000"... and tidy to "16:00-20:00".
+// Same rules as weather.parse_times on the server. Anything else is left as typed.
+function tidyTime(text) {
+  const parts = text.trim().split(/\s*(?:-|–|—|,|;|\/|\bto\b|\s)\s*/i).filter(Boolean);
+  if (parts.length < 1 || parts.length > 2) return text;
+  const out = [];
+  for (const p of parts) {
+    const m = p.match(/^(\d{1,2})(?:[:.h]?(\d{2}))?$/i);
+    if (!m) return text;
+    const hh = +m[1], mm = +(m[2] || 0);
+    if (hh > 24 || mm > 59 || (hh === 24 && mm)) return text;
+    out.push(`${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`);
+  }
+  return out.join("-");
+}
+
 function saveSlots() { store.set("slots:" + today, slots); }
 
 function renderSlots() {
@@ -95,6 +111,7 @@ function renderSlots() {
       <button class="icon-btn" aria-label="Remove">×</button></div>`);
     const [t, a, x] = row.children;
     t.addEventListener("input", () => { s.time = t.value; saveSlots(); });
+    t.addEventListener("change", () => { t.value = s.time = tidyTime(t.value); saveSlots(); });
     a.addEventListener("input", () => { s.activity = a.value; saveSlots(); });
     x.addEventListener("click", () => { slots.splice(i, 1); saveSlots(); renderSlots(); });
     box.append(row);

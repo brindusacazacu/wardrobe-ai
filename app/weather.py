@@ -103,16 +103,34 @@ def summarize(rows: list[dict]) -> dict:
     }
 
 
-_TIME_RE = re.compile(r"(\d{1,2})(?::(\d{2}))?")
+_RANGE_SPLIT_RE = re.compile(r"\s*(?:-|–|—|,|;|/|\bto\b|\s)\s*", re.I)
+_ONE_TIME_RE = re.compile(r"^(\d{1,2})(?:[:.h]?(\d{2}))?$", re.I)
+
+
+def parse_times(time_str: str) -> list[tuple[int, int]] | None:
+    """'16.00,20.00' / '16-20' / '1600 2000' / '9:30' -> [(16, 0), (20, 0)] etc.; anything else -> None."""
+    parts = [p for p in _RANGE_SPLIT_RE.split((time_str or "").strip()) if p]
+    if not 1 <= len(parts) <= 2:
+        return None
+    out = []
+    for p in parts:
+        m = _ONE_TIME_RE.match(p)
+        if not m:
+            return None
+        h, mi = int(m.group(1)), int(m.group(2) or 0)
+        if h > 24 or mi > 59 or (h == 24 and mi):
+            return None
+        out.append((h, mi))
+    return out
 
 
 def parse_slot_hours(time_str: str) -> tuple[int, int] | None:
     """'09:00-17:00' -> (9, 17); '18:30' -> (18, 20) (assume ~2h); invalid -> None."""
-    found = _TIME_RE.findall(time_str or "")
-    if not found:
+    times = parse_times(time_str)
+    if not times:
         return None
-    start = int(found[0][0])
-    end = int(found[1][0]) if len(found) > 1 else start + 2
+    start = times[0][0]
+    end = times[1][0] if len(times) > 1 else start + 2
     if not (0 <= start <= 23):
         return None
     end = max(start, min(end, 23))
