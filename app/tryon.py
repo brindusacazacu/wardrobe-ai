@@ -19,6 +19,12 @@ class TryOnUnavailable(RuntimeError):
     pass
 
 
+def model_for(garment_type: str) -> str:
+    """Leffa's "viton_hd" model was trained on tops only: given a skirt it paints trousers.
+    "dress_code" was trained on tops, bottoms (incl. skirts) and dresses."""
+    return "viton_hd" if garment_type == "upper_body" else "dress_code"
+
+
 def _call_space(mannequin_path: str, garment_path: str, garment_type: str) -> str:
     from gradio_client import Client, handle_file
 
@@ -31,7 +37,7 @@ def _call_space(mannequin_path: str, garment_path: str, garment_type: str) -> st
         step=30,
         scale=2.5,
         seed=42,
-        vt_model_type="viton_hd",
+        vt_model_type=model_for(garment_type),
         vt_garment_type=garment_type,
         vt_repaint=False,
         api_name=s.tryon_api_name,

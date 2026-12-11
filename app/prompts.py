@@ -51,7 +51,8 @@ OUTFIT_RULES = """Rules:
 7. Colors must work together (neutrals + max one or two accent colors; avoid clashing patterns).
    Describe colors exactly as listed in the wardrobe.
 8. Avoid items with the "recent" flag unless there is no alternative.
-9. The outfits must be clearly different from each other (not just one swapped accessory)."""
+9. The outfits must be clearly different from each other: each one needs a different combination of
+   clothes (top / bottom / dress). Changing only accessories, shoes, legwear or the coat is NOT a new outfit."""
 
 OUTFIT_FORMAT = """Return JSON exactly like:
 {"outfits": [
@@ -69,7 +70,8 @@ B. The "wears_left=N" flag = on how many more days the item can be worn before i
 C. Each day follows that day's weather (rules 1-4 apply per day). "estimate": true means the weather is
    last year's for that date: allow a layer that can be taken off. "rain": true means rain is likely.
 D. The first and last day are usually travel days: prefer comfortable pieces then.
-E. Don't repeat exactly the same outfit on two days."""
+E. Don't wear the same top + bottom (or the same dress) on two days: changing only accessories, shoes,
+   legwear or the coat doesn't make it a different outfit."""
 
 TRIP_FORMAT = """Return JSON exactly like:
 {"days": [

@@ -60,11 +60,13 @@ def test_check_outfits_splits_valid_and_errors():
         {"name": "B", "items": ["i1", "i3"], "explanation": "no shoes"},
         {"name": "C", "items": ["i3", "i1", "i4"], "explanation": "duplicate of A"},
         {"name": "D", "items": ["i6", "i4", "i5"], "explanation": "dress"},
+        {"name": "E", "items": ["i1", "i3", "i4", "i5", "i7"], "explanation": "A + coat + accessory"},
+        {"name": "F", "items": ["i2", "i3", "i4"], "explanation": "other top: new outfit"},
     ]}
     valid, errors, _ = outfits.check_outfits(raw, by_ref)
-    assert [v["name"] for v in valid] == ["A", "D"]
+    assert [v["name"] for v in valid] == ["A", "D", "F"]
     assert valid[0]["items"][0]["id"] == "uuid-1"
-    assert len(errors) == 2 and "duplicate" in errors[1]
+    assert len(errors) == 3 and "same top/bottom/dress" in errors[1] and "same top/bottom/dress" in errors[2]
 
 
 def test_check_outfits_bad_shape():
@@ -321,3 +323,10 @@ def test_get_trip_uses_forecast_and_archive(monkeypatch):
     assert [d["estimate"] for d in t["days"]] == [False, False, False, True, True]
     assert t["days"][0]["summary"]["feels_min"] == 8
     assert calls[1][0] == weather.ARCHIVE_URL and calls[1][1] == date(2025, 12, 17)
+
+
+def test_tryon_model_per_garment():
+    from app import tryon
+    assert tryon.model_for("upper_body") == "viton_hd"
+    assert tryon.model_for("lower_body") == "dress_code"  # viton_hd turns skirts into trousers
+    assert tryon.model_for("dresses") == "dress_code"

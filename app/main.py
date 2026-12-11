@@ -421,9 +421,9 @@ def generate_outfits(body: GenerateRequest):
             raw2, _ = ai.outfit_chat("", history + [{"role": "user", "content": fix}])
             valid2, _, weather_bad2 = outfits.check_outfits(raw2, by_ref, wx)
             # keep the good outfits from both attempts (no duplicates)
-            seen = {frozenset(i["id"] for i in o["items"]) for o in valid}
+            seen = {outfits.outfit_key(o["items"]) for o in valid}
             for o in valid2:
-                key = frozenset(i["id"] for i in o["items"])
+                key = outfits.outfit_key(o["items"])
                 if key not in seen:
                     seen.add(key)
                     valid.append(o)
@@ -545,12 +545,16 @@ def wear_outfit(outfit_id: str):
     return {"ok": True, "now_in_laundry": to_wash}
 
 
+TRYON_FILE = "tryon-v2.jpg"
+
+
 @app.post("/api/outfits/{outfit_id}/tryon")
 def tryon_outfit(outfit_id: str):
     outfit = db.get_outfit(outfit_id)
     if not outfit:
         raise HTTPException(404, "Outfit not found")
-    if outfit.get("tryon_path"):
+    # renders made before skirts/dresses used the right model are ignored (and redone)
+    if (outfit.get("tryon_path") or "").endswith(TRYON_FILE):
         return {"url": db.signed_urls([outfit["tryon_path"]]).get(outfit["tryon_path"])}
 
     items = {it["category"]: it for it in reversed(db.get_items(outfit.get("item_ids") or []))}
@@ -567,7 +571,7 @@ def tryon_outfit(outfit_id: str):
         jpeg, note = tryon.render([(photo(p), kind) for p, kind in plan])
     except tryon.TryOnUnavailable as e:
         return {"fallback": "collage", "message": str(e)}
-    path = db.upload(f"outfits/{outfit_id}/tryon.jpg", jpeg, "image/jpeg")
+    path = db.upload(f"outfits/{outfit_id}/{TRYON_FILE}", jpeg, "image/jpeg")
     if not note:  # only cache complete renders, so a partial one can be retried later
         db.update_outfit(outfit_id, {"tryon_path": path})
     return {"url": db.signed_urls([path]).get(path), "message": note}

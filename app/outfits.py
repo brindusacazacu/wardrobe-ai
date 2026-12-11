@@ -184,8 +184,17 @@ def parse_outfit(o, by_ref: dict[str, dict], fallback_name: str) -> tuple[dict |
     }, []
 
 
+MAIN_CLOTHES = ("top", "bottom", "dress")
+
+
+def outfit_key(items: list[dict]) -> frozenset:
+    """What makes an outfit "new": its main clothes. Swapping only shoes, coat, tights or accessories
+    gives the same outfit."""
+    return frozenset(id_ for it in items if it.get("category") in MAIN_CLOTHES for id_ in [it.get("id")])
+
+
 def _key(outfit: dict) -> frozenset:
-    return frozenset(outfit["refs"][:len(outfit["items"])])
+    return outfit_key(outfit["items"])
 
 
 def check_outfits(
@@ -204,7 +213,7 @@ def check_outfits(
     for i, o in enumerate(outfits, start=1):
         outfit, problems = parse_outfit(o, by_ref, f"Outfit {len(valid) + 1}")
         if outfit and _key(outfit) in seen:
-            outfit, problems = None, ["duplicate of another outfit"]
+            outfit, problems = None, ["same top/bottom/dress as another outfit: change the clothes, not just accessories"]
         if not outfit:
             name = o.get("name", "") if isinstance(o, dict) else ""
             errors.append(f"outfit {i} ({name}): " + "; ".join(problems))
@@ -297,7 +306,7 @@ def check_trip(raw: dict, by_ref: dict[str, dict], days: list[dict], per_day: in
                 missing += 1
                 continue
             if _key(outfit) in seen:
-                errors.append(f"{what}: exactly the same as day {seen[_key(outfit)]}")
+                errors.append(f"{what}: same top/bottom/dress as day {seen[_key(outfit)]}")
             seen.setdefault(_key(outfit), k)
             rule_problems = weather_problems(outfit["items"], {"summary": day.get("summary") or {}}, wardrobe)
             if rule_problems:
