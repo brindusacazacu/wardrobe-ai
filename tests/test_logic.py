@@ -196,7 +196,7 @@ def test_pack_parsed_and_rule_breakers_kept_aside():
     _, by_ref = outfits.build_refs(TUNE)
     raw = {"outfits": [
         {"name": "Ok", "items": ["i2", "i3", "i6", "i7"], "pack": ["i1", "i5", "i99", "i3"]},
-        {"name": "No coat", "items": ["i1", "i2", "i4", "i6"]},
+        {"name": "No coat", "items": ["i2", "i4", "i6"]},
     ]}
     valid, errors, bad = outfits.check_outfits(raw, by_ref, wx(2, 6, -1))
     assert [v["name"] for v in valid] == ["Ok"]
@@ -419,3 +419,25 @@ def test_outfits_must_not_share_tops_or_repeat_recent_ones():
     valid, errors, _ = outfits.check_outfits(raw, by_ref, recent={frozenset({"uuid-2", "uuid-12"})})
     assert [v["name"] for v in valid] == ["A"]
     assert "already used" in errors[0] and "already suggested" in errors[1]
+
+
+def test_one_top_except_blouse_under_short_sleeves():
+    w = [piece(1, "top", "turtleneck sweater", ["casual"], 4), piece(2, "top", "sweater", ["casual"], 4),
+         piece(3, "top", "turtleneck", ["casual"], 3, notes="fine knit, long sleeves"),
+         piece(4, "top", "t-shirt", ["casual"], 1),
+         piece(5, "top", "hoodie", ["casual"], 3, notes="kangaroo pocket"),
+         piece(6, "top", "hoodie", ["casual"], 3, notes="cropped, drawstring hem"),
+         piece(7, "top", "hooded t-shirt", ["casual"], 1, notes="short sleeves"),
+         piece(8, "top", "cardigan", ["casual"], 3),
+         piece(9, "dress", "shirt dress", ["casual"], 2, notes="short sleeves, neck tie"),
+         piece(10, "dress", "wrap dress", ["casual"], 2, notes="deep V, long sleeves"),
+         piece(11, "bottom", "jeans", ["casual"]), piece(12, "shoes", "boots", ["casual"])]
+    compact, by_ref = outfits.build_refs(w)
+    ok = lambda *r: outfits.parse_outfit({"items": [*r, "i12"]}, by_ref, "x")[0] is not None  # noqa: E731
+    assert ok("i1", "i11") and ok("i9") and ok("i10")
+    assert ok("i3", "i9") and ok("i3", "i6", "i11") and ok("i3", "i7", "i11")  # the exception
+    for pair in (("i1", "i2"), ("i3", "i2"), ("i4", "i5"), ("i3", "i5"), ("i3", "i8"), ("i4", "i6")):
+        assert not ok(*pair, "i11"), pair
+    assert not ok("i3", "i10") and not ok("i2", "i9") and not ok("i8", "i11")
+    table = outfits.wardrobe_table(compact)
+    assert "|blouse" in table and "|over" in table

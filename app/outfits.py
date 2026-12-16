@@ -38,6 +38,10 @@ def build_refs(items: list[dict], with_wears: bool = False) -> tuple[list[dict],
             row["recent"] = True
         if it.get("_pack_only"):
             row["pack_only"] = True
+        if occasion.is_thin_blouse(it):
+            row["layer"] = "blouse"
+        elif occasion.goes_over_blouse(it):
+            row["layer"] = "over"
         if with_wears and wears_left(it) is not None:
             row["wears_left"] = wears_left(it)
         compact.append(row)
@@ -56,6 +60,8 @@ def wardrobe_table(compact_items: list[dict]) -> str:
             flags.append("recent")
         if c.get("pack_only"):
             flags.append("pack_only")
+        if c.get("layer"):
+            flags.append(c["layer"])
         if c.get("wears_left") is not None:
             flags.append(f"wears_left={c['wears_left']}")
         cells = [c["ref"], c.get("cat") or "", c.get("type") or "", c.get("color") or "", c.get("pattern") or "",
@@ -156,7 +162,7 @@ def weather_problems(items: list[dict], weather: dict, wardrobe: list[dict]) -> 
     body = [i for i in items if i["category"] in ("top", "dress", "outerwear")]  # a blazer is a layer too
     if (feels_min is not None and feels_min < 8 and len(body) == 1 and body[0]["warmth_level"] < 3
             and has(lambda i: i["category"] == "top" and i["warmth_level"] >= 3)):
-        problems.append(f"too thin for {feels_min}°C: use a warmer top or add a second one as a layer")
+        problems.append(f"too thin for {feels_min}°C: use a warmer top or dress (or a 'blouse' piece under an 'over' piece)")
     legwear = [i for i in items if i["category"] == "legwear"]
     if legwear and not _bare_legs(items):
         problems.append("legwear only goes with a skirt, shorts or a dress")
@@ -212,6 +218,7 @@ def parse_outfit(o, by_ref: dict[str, dict], fallback_name: str) -> tuple[dict |
     packed = [r for r in refs if by_ref.get(r, {}).get("_pack_only")]
     if packed:
         problems.append(f'{", ".join(packed)} can only go in "pack"')
+    problems += occasion.layer_problems([by_ref[r] for r in refs if r in by_ref])
     if problems:
         return None, problems
     pack_refs = [r for r in dict.fromkeys(str(p).strip() for p in (o.get("pack") or []))

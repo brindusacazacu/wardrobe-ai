@@ -25,14 +25,15 @@ wardrobe list. You never invent items. You answer ONLY with a JSON object."""
 
 OUTFIT_RULES = """Rules:
 1. Every outfit = (one "top" + one "bottom") OR one "dress", plus exactly one "shoes".
-   You may add one second "top" as a layer (e.g. shirt + sweater), at most one "outerwear", at most one
-   "legwear", and accessories (two at most). Cardigans, waistcoats and mesh or crochet tops need a second
-   top underneath.
+   ONE top only, never two: no sweater over a turtleneck, no shirt under a sweater, no top under a normal dress.
+   The single exception: a piece flagged "blouse" under a piece flagged "over" (short-sleeved dress or
+   cropped / short-sleeved hoodie). You may add at most one "outerwear", at most one "legwear", and
+   accessories (two at most).
 2. Dress for the WHOLE day: cover the coldest "feels like" temperature, but don't overheat at the warmest
-   hour. Use layers that can be removed when the spread between min and max is more than 8°C.
+   hour. When min and max are more than 8°C apart, prefer an outerwear piece that can be taken off.
    Rough guide by coldest feels-like temp: >=24°C light pieces (warmth 1-2), 16-23°C warmth 2-3,
    8-15°C warmth 3-4 + light outerwear, <8°C warmth 4-5 + warm outerwear.
-   Below 8°C the top or dress needs warmth 3 or more, or a second "top" as a layer (also over a dress).
+   Below 8°C the top or dress needs warmth 3 or more, or a "blouse" under an "over" piece.
    HOT DAYS: when the max temperature is 27°C or more, use only light pieces: tops, outerwear and legwear
    with warmth 1-2, bottoms and dresses with warmth 1-3 (no turtlenecks, knits or wool).
    If the coldest feels-like temperature is below 12°C, EVERY outfit must include a warm coat or jacket when

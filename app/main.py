@@ -387,7 +387,7 @@ def generate_outfits(body: GenerateRequest):
         raise HTTPException(400, str(e))
 
     exclude = set(body.exclude_item_ids)
-    items = [it for it in db.list_items(clean=True) if it["id"] not in exclude]
+    items = [it for it in db.list_items(clean=True) if it["id"] not in exclude and not occasion.needs_base(it)]
     missing = _enough_items(items)
     if missing:
         raise HTTPException(400, missing)
@@ -483,7 +483,7 @@ def generate_trip(body: TripRequest):
     except ValueError as e:
         raise HTTPException(400, str(e))
 
-    items = db.list_items(clean=True)
+    items = [it for it in db.list_items(clean=True) if not occasion.needs_base(it)]
     missing = _enough_items(items)
     if missing:
         raise HTTPException(400, missing)

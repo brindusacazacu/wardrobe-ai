@@ -94,6 +94,43 @@ def is_hoodie(item: dict) -> bool:
     return _has(r"hoodie|hooded|sweatshirt", _sub(item))
 
 
+_SHORT_SLEEVED = r"short[ -]sleeve|sleeveless|t-shirt|\btee\b|tank|cami\b|halter|pinafore|strap|polo"
+
+
+def needs_base(item: dict) -> bool:
+    """Tops that can't be the only top (open cardigan, waistcoat...). The user doesn't wear two tops, so these
+    are never suggested. Mesh tops are kept: they work under a short-sleeved dress."""
+    return item.get("category") == "top" and _has(r"cardigan|waistcoat|\bvest\b|crochet", _sub(item))
+
+
+def is_thin_blouse(item: dict) -> bool:
+    """Fine long-sleeved top that can go under a short-sleeved dress or hoodie."""
+    return (item.get("category") == "top" and (item.get("warmth_level") or 3) <= 3 and not needs_base(item)
+            and not is_hoodie(item) and not _has(r"sweater|pullover|jumper|one-shoulder|cowl|longline", _describe(item))
+            and not _has(_SHORT_SLEEVED, _describe(item)))
+
+
+def goes_over_blouse(item: dict) -> bool:
+    """Dress with short or no sleeves, or a hoodie that is cropped or short-sleeved."""
+    if item.get("category") == "dress":
+        return _has(_SHORT_SLEEVED, _describe(item))
+    return item.get("category") == "top" and is_hoodie(item) and _has(r"crop|" + _SHORT_SLEEVED, _describe(item))
+
+
+def layer_problems(items: list[dict]) -> list[str]:
+    """One top (or dress), full stop. The only layering the user wears: thin blouse + short-sleeved dress/hoodie."""
+    body = [i for i in items if i.get("category") in ("top", "dress")]
+    if len(body) < 2:
+        if body and (needs_base(body[0]) or _has(r"mesh", _sub(body[0]))):
+            return [f"{_sub(body[0])} can't be worn on its own"]
+        return []
+    if len(body) == 2:
+        a, b = body
+        if (is_thin_blouse(a) and goes_over_blouse(b)) or (is_thin_blouse(b) and goes_over_blouse(a)):
+            return []
+    return ["only ONE top or dress, no layers; the single exception is a \"blouse\" piece under an \"over\" piece"]
+
+
 def is_coat(item: dict) -> bool:
     """Real outdoor layer. A blazer or a sleeveless gilet is "outerwear" in the wardrobe but not a coat."""
     return (item.get("category") == "outerwear" and not is_tailored(item)
@@ -135,7 +172,7 @@ def suits(item: dict, code: str | None) -> bool:
 # ---------- shortlist ----------
 
 LIMITS = {"top": 16, "bottom": 10, "dress": 6, "outerwear": 6, "shoes": 8, "legwear": 5, "accessory": 8}
-LAYER_TOPS = 4  # light tops kept on cold days, to go under a cardigan
+LAYER_TOPS = 4  # light tops kept on cold days, to go under a short-sleeved dress
 MIN_PER_CATEGORY = {"top": 3, "bottom": 2, "shoes": 1}
 
 _RO_WORDS = {"negru": "black", "neagra": "black", "alb": "white", "alba": "white", "rosu": "red", "rosie": "red",
@@ -202,7 +239,7 @@ def shortlist(items: list[dict], code: str | None, sport: bool = False, summary:
         ok.sort(key=rank)
         chosen = ok[:limit]
         if cat == "top":
-            light = [i for i in ok[limit:] if _wrong_for_weather(i, summary)][:LAYER_TOPS]
+            light = [i for i in ok[limit:] if is_thin_blouse(i)][:LAYER_TOPS] if summary.get("feels_min", 99) < 8 else []
             chosen = ok[: limit - len(light)] + light
         if cat == "shoes":  # sandals or canvas shoes in winter only if there is nothing else
             chosen = [i for i in chosen if not _wrong_for_weather(i, summary)] or chosen
