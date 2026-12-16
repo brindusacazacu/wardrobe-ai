@@ -6,6 +6,7 @@ import re
 import threading
 import time
 import uuid
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from itsdangerous import BadSignature, TimestampSigner
 from postgrest.exceptions import APIError
 
-from . import ai, db, images, laundry, outfits, tryon, weather
+from . import ai, db, images, laundry, occasion, outfits, weather
 from .config import get_settings
 from .models import (GarmentTags, GenerateRequest, ItemCreate, ItemUpdate, LoginRequest, TripRequest,
                      UploadDiscard, default_wash_after)
@@ -167,7 +168,6 @@ def health():
         "supabase": bool(s.supabase_url and s.supabase_key),
         "llm": bool(s.llm_api_key),
         "llm_model": s.llm_text_model,
-        "tryon": bool(Path(s.mannequin_path).exists()),
         "rembg": s.rembg_enabled,
         "memory_mb": _memory_mb(),
     }
@@ -406,10 +406,19 @@ def generate_outfits(body: GenerateRequest):
             row["weather"] = sw
         slots.append(row)
 
-    compact, by_ref = outfits.build_refs(items)
-    prompt = outfits.build_outfit_prompt(compact, wx, slots, body.note, s.outfits_per_request)
+    code, sport = occasion.dress_code([sl["activity"] for sl in slots], body.note)
+    past = db.recent_suggestions(s.avoid_suggested_days)
+    suggested = Counter(i for ids in past for i in ids)
+    main_ids = {it["id"] for it in items if it["category"] in outfits.MAIN_CLOTHES}
+    recent_keys = {frozenset(ids) & main_ids for ids in past}
+    summary = wx.get("summary") or {}
+    pool = occasion.shortlist(items, code, sport, summary, body.note, suggested)
+    log.info("Dress code %s: %d of %d items shortlisted", code, len(pool), len(items))
+
+    compact, by_ref = outfits.build_refs(pool)
+    prompt = outfits.build_outfit_prompt(compact, wx, slots, body.note, s.outfits_per_request, code)
     raw, history = ai.outfit_chat(prompt)
-    valid, errors, weather_bad = outfits.check_outfits(raw, by_ref, wx)
+    valid, errors, rule_breakers = outfits.check_outfits(raw, by_ref, wx, recent=recent_keys)
 
     if len(valid) < s.outfits_per_request and errors:
         log.info("Retrying outfit generation: %s", errors)
@@ -419,21 +428,16 @@ def generate_outfits(body: GenerateRequest):
         )
         try:
             raw2, _ = ai.outfit_chat("", history + [{"role": "user", "content": fix}])
-            valid2, _, weather_bad2 = outfits.check_outfits(raw2, by_ref, wx)
-            # keep the good outfits from both attempts (no duplicates)
-            seen = {outfits.outfit_key(o["items"]) for o in valid}
-            for o in valid2:
-                key = outfits.outfit_key(o["items"])
-                if key not in seen:
-                    seen.add(key)
-                    valid.append(o)
-            weather_bad += weather_bad2
+            valid2, _, rule_breakers2 = outfits.check_outfits(raw2, by_ref, wx, accepted=valid, recent=recent_keys)
+            valid += valid2  # keep the good outfits from both attempts
+            rule_breakers += rule_breakers2
         except ai.AIError:
             pass
 
+    valid = outfits.fill_up(valid, rule_breakers, s.outfits_per_request)
     if not valid:
-        # wardrobe can't satisfy every weather rule (e.g. nothing light enough) – show the best effort
-        valid = weather_bad[:1]
+        # wardrobe can't satisfy every rule (e.g. nothing light enough) – show the best effort
+        valid = rule_breakers[:1]
     if not valid:
         raise HTTPException(502, "The AI could not build a valid outfit. Please try again.")
     valid = valid[: s.outfits_per_request]
@@ -453,9 +457,18 @@ def generate_outfits(body: GenerateRequest):
         })
         for it in its + o["pack"]:
             it.pop("_recent", None)
+            it.pop("_pack_only", None)
         result.append({"id": saved["id"], "name": o["name"], "explanation": o["explanation"],
                        "items": db.with_urls(its), "pack": db.with_urls(o["pack"])})
-    return {"weather": wx, "outfits": result}
+    return {"weather": wx, "outfits": result, "dress_code": code, "tip": _coat_tip(items, summary)}
+
+
+def _coat_tip(items: list[dict], summary: dict) -> str | None:
+    feels = summary.get("feels_min", summary.get("temp_min"))
+    if feels is None or feels >= 8 or occasion.warm_coats(items, feels):
+        return None
+    return (f"It feels like {round(feels)}° at the coldest and there is no clean winter coat in your wardrobe, so "
+            "wear your own on top. Add a photo of it and it will be part of the outfits.")
 
 
 @app.post("/api/trips/generate")
@@ -543,35 +556,3 @@ def wear_outfit(outfit_id: str):
         if not upd["is_clean"]:
             to_wash.append(it.get("subcategory") or it["category"])
     return {"ok": True, "now_in_laundry": to_wash}
-
-
-TRYON_FILE = "tryon-v2.jpg"
-
-
-@app.post("/api/outfits/{outfit_id}/tryon")
-def tryon_outfit(outfit_id: str):
-    outfit = db.get_outfit(outfit_id)
-    if not outfit:
-        raise HTTPException(404, "Outfit not found")
-    # renders made before skirts/dresses used the right model are ignored (and redone)
-    if (outfit.get("tryon_path") or "").endswith(TRYON_FILE):
-        return {"url": db.signed_urls([outfit["tryon_path"]]).get(outfit["tryon_path"])}
-
-    items = {it["category"]: it for it in reversed(db.get_items(outfit.get("item_ids") or []))}
-    if "dress" in items:
-        plan = [(items["dress"], "dresses")]
-    else:
-        plan = [(items.get("top"), "upper_body"), (items.get("bottom"), "lower_body")]
-    plan = [(p, kind) for p, kind in plan if p]
-
-    def photo(p):
-        return images.load_image(db.download(p.get("cutout_path") or p["image_path"]))
-
-    try:
-        jpeg, note = tryon.render([(photo(p), kind) for p, kind in plan])
-    except tryon.TryOnUnavailable as e:
-        return {"fallback": "collage", "message": str(e)}
-    path = db.upload(f"outfits/{outfit_id}/{TRYON_FILE}", jpeg, "image/jpeg")
-    if not note:  # only cache complete renders, so a partial one can be retried later
-        db.update_outfit(outfit_id, {"tryon_path": path})
-    return {"url": db.signed_urls([path]).get(path), "message": note}

@@ -1,6 +1,6 @@
 import json
 
-from app import laundry, outfits, weather
+from app import laundry, occasion, outfits, weather
 from app.ai import parse_json
 from app.models import GarmentTags
 
@@ -196,12 +196,23 @@ def test_pack_parsed_and_rule_breakers_kept_aside():
     _, by_ref = outfits.build_refs(TUNE)
     raw = {"outfits": [
         {"name": "Ok", "items": ["i2", "i3", "i6", "i7"], "pack": ["i1", "i5", "i99", "i3"]},
-        {"name": "Cold legs", "items": ["i2", "i4", "i6", "i7"]},
+        {"name": "No coat", "items": ["i1", "i2", "i4", "i6"]},
     ]}
     valid, errors, bad = outfits.check_outfits(raw, by_ref, wx(2, 6, -1))
     assert [v["name"] for v in valid] == ["Ok"]
     assert [p["subcategory"] for p in valid[0]["pack"]] == ["t-shirt", "sneakers"]  # unknown + duplicate dropped
-    assert [b["name"] for b in bad] == ["Cold legs"] and "bare legs" in errors[0]
+    assert [b["name"] for b in bad] == ["No coat"] and "coat" in errors[0]
+    assert "wool tights" in [i["subcategory"] for i in bad[0]["items"]]  # bare legs fixed in code
+
+
+def test_legwear_repaired_and_outfits_filled_up():
+    _, by_ref = outfits.build_refs(TUNE)
+    raw = {"outfits": [{"name": "Trousers", "items": ["i2", "i3", "i9", "i6", "i7"]}]}
+    valid, _, _ = outfits.check_outfits(raw, by_ref, wx(2, 6, -1))
+    assert "legwear" not in [i["category"] for i in valid[0]["items"]]
+    look = lambda *refs: {"items": [by_ref[r] for r in refs]}  # noqa: E731
+    out = outfits.fill_up([look("i2", "i3", "i6")], [look("i1", "i3", "i6"), look("i10", "i6")], 3)
+    assert len(out) == 2 and out[1]["items"][0]["category"] == "dress"  # the one sharing jeans is skipped
 
 
 def test_rate_limit_wait_parsing():
@@ -325,8 +336,86 @@ def test_get_trip_uses_forecast_and_archive(monkeypatch):
     assert calls[1][0] == weather.ARCHIVE_URL and calls[1][1] == date(2025, 12, 17)
 
 
-def test_tryon_model_per_garment():
-    from app import tryon
-    assert tryon.model_for("upper_body") == "viton_hd"
-    assert tryon.model_for("lower_body") == "dress_code"  # viton_hd turns skirts into trousers
-    assert tryon.model_for("dresses") == "dress_code"
+# ---------- dress code + shortlist ----------
+
+def test_dress_code_follows_the_plan():
+    code = occasion.dress_code
+    assert code(["meeting with friends"]) == ("casual", False)
+    assert code(["meeting in a mall"])[0] == "casual"
+    assert code(["meeting"])[0] == "office" and code(["birou"])[0] == "office" and code(["ședință"])[0] == "office"
+    assert code(["ieșire la film"])[0] == "casual" and code(["dinner out"])[0] == "elegant"
+    assert code(["office", "dinner out"])[0] == "office"
+    assert code(["meeting"], "Going to the movie Doomsday, casual hangout")[0] == "casual"
+    assert code(["office"], "not too casual")[0] == "office"
+    assert code(["gym"]) == ("casual", True) and code(["office", "gym"]) == ("office", True)
+    assert code([])[0] == "casual" and code(["something odd"])[0] is None
+
+
+def piece(i, cat, sub, styles, warmth=3, **kw):
+    return {**item(i, cat, sub=sub, warmth=warmth), "styles": styles, **kw}
+
+
+def test_shortlist_filters_by_occasion():
+    w = [piece(n, "top", "t-shirt", ["casual"], 1) for n in range(5)]
+    w += [piece(10 + n, "top", "shirt", ["office"]) for n in range(5)]
+    w += [piece(20, "bottom", "jeans", ["casual"]), piece(21, "bottom", "jeans", ["casual"]),
+          piece(22, "bottom", "trousers", ["office"]), piece(23, "bottom", "skirt", ["office"]),
+          piece(30, "outerwear", "blazer", ["office", "casual"]), piece(40, "shoes", "boots", ["casual", "elegant"]),
+          piece(41, "shoes", "running shoes", ["sport"])]
+    subs = lambda *a, **k: {i["subcategory"] for i in occasion.shortlist(w, *a, **k)}  # noqa: E731
+    assert subs("casual") == {"t-shirt", "jeans", "boots"}
+    assert subs("office") == {"shirt", "trousers", "skirt", "blazer", "boots"}
+    assert "blazer" in subs("casual", note="I want to wear a blazer")
+    assert "blazer" not in subs("casual", note="no blazer please")
+    gym = occasion.shortlist(w, "office", sport=True)
+    assert [i["subcategory"] for i in gym if i.get("_pack_only")] == ["running shoes"]
+    _, by_ref = outfits.build_refs(gym)
+    ref = {i["id"]: r for r, i in by_ref.items()}
+    look = {"items": [ref["uuid-10"], ref["uuid-22"], ref["uuid-41"]]}
+    assert any("pack" in p for p in outfits.parse_outfit(look, by_ref, "x")[1])
+
+
+def test_shortlist_prefers_what_was_not_suggested_and_keeps_wishes():
+    w = [piece(n, "top", "sweater", ["casual"], color="blue" if n == 0 else "grey") for n in range(40)]
+    w += [piece(50, "bottom", "jeans", ["casual"]), piece(60, "shoes", "boots", ["casual"])]
+    suggested = {f"uuid-{n}": 1 for n in range(20)}
+    ids = {i["id"] for i in occasion.shortlist(w, "casual", suggested=suggested)}
+    assert not ids & set(suggested)
+    wished = occasion.shortlist(w, "casual", suggested=suggested, note="something blue")
+    assert "uuid-0" in {i["id"] for i in wished}
+
+
+def test_shortlist_falls_back_when_nothing_suits():
+    w = [piece(1, "top", "t-shirt", ["casual"]), piece(2, "bottom", "jeans", ["casual"]),
+         piece(3, "shoes", "sneakers", ["casual"])]
+    assert len(occasion.shortlist(w, "elegant")) == 3
+
+
+def test_blazer_is_never_required_as_a_coat():
+    blazer = piece(1, "outerwear", "blazer", ["office"])
+    gilet = piece(2, "outerwear", "faux fur gilet", ["casual"])
+    coat = piece(3, "outerwear", "wool coat", ["casual"], 5)
+    look = [piece(4, "top", "sweater", ["casual"], 4), piece(5, "bottom", "jeans", ["casual"]),
+            piece(6, "shoes", "boots", ["casual"])]
+    cold = wx(-1, 3, -5)
+    assert outfits.weather_problems(look, cold, look + [blazer, gilet]) == []
+    assert any("coat" in p for p in outfits.weather_problems(look + [blazer], cold, look + [blazer, coat]))
+    assert outfits.weather_problems(look + [coat], cold, look + [blazer, coat]) == []
+
+
+def test_hoodie_clashes_with_blazer_and_fur_gilet():
+    hoodie = piece(1, "top", "hoodie", ["casual"])
+    assert occasion.style_problems([hoodie, piece(2, "outerwear", "faux fur gilet", ["casual"])])
+    assert occasion.style_problems([hoodie, piece(2, "outerwear", "blazer", ["casual"])])
+    assert not occasion.style_problems([hoodie, piece(2, "outerwear", "parka", ["casual"])])
+
+
+def test_outfits_must_not_share_tops_or_repeat_recent_ones():
+    w = [piece(n, "top", "sweater", ["casual"]) for n in range(6)]
+    w += [piece(10 + n, "bottom", "jeans", ["casual"]) for n in range(6)] + [piece(20, "shoes", "boots", ["casual"])]
+    _, by_ref = outfits.build_refs(w)
+    raw = {"outfits": [{"name": "A", "items": ["i1", "i7", "i13"]}, {"name": "B", "items": ["i1", "i8", "i13"]},
+                       {"name": "C", "items": ["i3", "i9", "i13"]}]}
+    valid, errors, _ = outfits.check_outfits(raw, by_ref, recent={frozenset({"uuid-2", "uuid-12"})})
+    assert [v["name"] for v in valid] == ["A"]
+    assert "already used" in errors[0] and "already suggested" in errors[1]

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from supabase import Client, create_client
 
@@ -37,10 +37,6 @@ def upload(path: str, data: bytes, content_type: str) -> str:
     _bucket().upload(path, data, file_options={"content-type": content_type, "upsert": "true"})
     _url_cache.pop(path, None)
     return path
-
-
-def download(path: str) -> bytes:
-    return _bucket().download(path)
 
 
 def remove_files(paths: list[str]) -> None:
@@ -156,6 +152,16 @@ def recent_worn_item_ids(days: int) -> set[str]:
         sb().table("outfits").select("item_ids").eq("worn", True).gte("date", since).execute().data or []
     )
     return {i for r in rows for i in (r.get("item_ids") or [])}
+
+
+def recent_suggestions(days: int, limit: int = 30) -> list[list[str]]:
+    """Item ids of each outfit suggested in the last days, whether it was worn or not."""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    rows = (
+        sb().table("outfits").select("item_ids").gte("created_at", since)
+        .order("created_at", desc=True).limit(limit).execute().data or []
+    )
+    return [r.get("item_ids") or [] for r in rows]
 
 
 def worn_item_ids_on(day: str, exclude_outfit_id: str) -> set[str]:

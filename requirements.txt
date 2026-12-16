@@ -10,4 +10,3 @@ pillow>=10.4
 pillow-heif>=0.18
 onnxruntime>=1.18
 numpy>=1.26
-gradio_client>=2.0,<3

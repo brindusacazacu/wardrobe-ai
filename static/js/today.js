@@ -145,6 +145,7 @@ async function generate() {
     const res = await api("/api/outfits/generate", { json: body });
     renderWeather(res.weather);
     store.set("outfits:" + today, res.outfits);
+    store.set("tip:" + today, res.tip);
     renderOutfits(res.outfits);
     $("results").scrollIntoView({ behavior: "smooth" });
   } catch (e) {
@@ -157,6 +158,9 @@ async function generate() {
 
 function renderOutfits(outfits) {
   $("results").classList.remove("hidden");
+  const tip = store.get("tip:" + today, null);
+  $("tip").textContent = tip ? "🧥 " + tip : "";
+  $("tip").classList.toggle("hidden", !tip);
   const cards = $("cards");
   cards.innerHTML = "";
   outfits.forEach((o) => cards.append(outfitCard(o, { onChange: () => store.set("outfits:" + today, outfits) })));

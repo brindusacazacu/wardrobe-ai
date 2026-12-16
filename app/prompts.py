@@ -26,33 +26,40 @@ wardrobe list. You never invent items. You answer ONLY with a JSON object."""
 OUTFIT_RULES = """Rules:
 1. Every outfit = (one "top" + one "bottom") OR one "dress", plus exactly one "shoes".
    You may add one second "top" as a layer (e.g. shirt + sweater), at most one "outerwear", at most one
-   "legwear", and accessories.
+   "legwear", and accessories (two at most). Cardigans, waistcoats and mesh or crochet tops need a second
+   top underneath.
 2. Dress for the WHOLE day: cover the coldest "feels like" temperature, but don't overheat at the warmest
    hour. Use layers that can be removed when the spread between min and max is more than 8°C.
    Rough guide by coldest feels-like temp: >=24°C light pieces (warmth 1-2), 16-23°C warmth 2-3,
    8-15°C warmth 3-4 + light outerwear, <8°C warmth 4-5 + warm outerwear.
+   Below 8°C the top or dress needs warmth 3 or more, or a second "top" as a layer (also over a dress).
    HOT DAYS: when the max temperature is 27°C or more, use only light pieces: tops, outerwear and legwear
    with warmth 1-2, bottoms and dresses with warmth 1-3 (no turtlenecks, knits or wool).
-   If the coldest feels-like temperature is below 12°C, EVERY outfit must include an "outerwear" item
-   (when the wardrobe has one).
+   If the coldest feels-like temperature is below 12°C, EVERY outfit must include a warm coat or jacket when
+   the wardrobe has one. Blazers, tweed jackets, gilets and thin jackets are NOT coats: never add one just for
+   warmth. Without a real coat in the list, make the outfit warm by itself and leave outerwear out, unless
+   the piece really completes the look.
 3. LEGS: legwear goes only with a skirt (incl. skort / pants-skirt, culottes), shorts or a dress (never with trousers or jeans).
    When an outfit has a skirt, shorts or a dress and the coldest feels-like temperature is below 15°C,
    it MUST include legwear (when the wardrobe has some); below 5°C choose the warmest legwear available.
    When the coldest feels-like temperature is 18°C or more, NO legwear at all.
 4. RAIN: if rain probability is >= 40% at any hour, every outfit must include something waterproof
    (shoes and/or outerwear with the "waterproof" flag), when the wardrobe has such items.
-5. DRESS CODE: for the office / work / meetings, the top, bottom (or dress) and shoes should be pieces
+5. DRESS CODE: follow the DRESS CODE line when there is one; each outfit must look made for that occasion.
+   Meeting friends, cinema, mall, walks and errands are casual, NOT office. For the office / work meetings, the top, bottom (or dress) and shoes should be pieces
    with "office" or "elegant" in styles when the wardrobe has them; avoid sport pieces, shorts, sandals
    and flip-flops at the office. Dinner out -> smart or elegant. If activities conflict, choose
    versatile pieces and explain.
 6. SPORT / GYM / SWIMMING: don't dress the whole day for the gym. Build the outfit for the rest of the
    day and put the clean sport pieces to bring along in "pack" (e.g. sport top, leggings, sneakers).
-   "pack" must not repeat items already in "items". Leave "pack" empty when nothing needs packing.
+   Items flagged "pack_only" may ONLY go in "pack". "pack" must not repeat items already in "items". Leave "pack" empty when nothing needs packing.
 7. Colors must work together (neutrals + max one or two accent colors; avoid clashing patterns).
    Describe colors exactly as listed in the wardrobe.
+   Never combine a hoodie with a blazer, tweed or a fur gilet.
 8. Avoid items with the "recent" flag unless there is no alternative.
 9. The outfits must be clearly different from each other: each one needs a different combination of
-   clothes (top / bottom / dress). Changing only accessories, shoes, legwear or the coat is NOT a new outfit."""
+   clothes (top / bottom / dress). Don't use the same top, bottom, blazer or gilet in two outfits, and vary
+   the silhouette (e.g. jeans, a skirt, a dress). Changing only accessories, shoes, legwear or the coat is NOT a new outfit."""
 
 OUTFIT_FORMAT = """Return JSON exactly like:
 {"outfits": [

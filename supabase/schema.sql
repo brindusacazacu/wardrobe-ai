@@ -29,8 +29,7 @@ create table if not exists public.outfits (
   explanation     text not null default '',
   weather_summary text not null default '',
   itinerary       text not null default '',
-  worn            boolean not null default false,
-  tryon_path      text
+  worn            boolean not null default false
 );
 
 create index if not exists outfits_worn_date on public.outfits (worn, date desc);

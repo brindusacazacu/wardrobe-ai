@@ -20,7 +20,5 @@ services:
         sync: false
       - key: LLM_API_KEY
         sync: false
-      - key: HF_TOKEN
-        sync: false
       - key: REMBG_MODEL
         value: silueta

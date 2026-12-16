@@ -36,6 +36,7 @@ def client(monkeypatch):
     monkeypatch.setattr(db, "list_items", lambda category=None, clean=None: [dict(i) for i in ITEMS])
     monkeypatch.setattr(db, "signed_urls", lambda paths: {p: f"https://img/{p}" for p in paths if p})
     monkeypatch.setattr(db, "recent_worn_item_ids", lambda days: {"a"})
+    monkeypatch.setattr(db, "recent_suggestions", lambda days: [["a", "b", "c"]])
     monkeypatch.setattr(db, "get_items", lambda ids: [dict(i) for i in ITEMS if i["id"] in ids])
 
     def insert_outfit(data):
@@ -99,6 +100,7 @@ def test_generate_with_retry(client, monkeypatch):
     assert len(calls) == 2
     o = data["outfits"][0]
     assert o["name"] == "Rainy day"
+    assert data["dress_code"] == "office" and "winter coat" in data["tip"]
     assert [i["category"] for i in o["items"]] == ["top", "bottom", "shoes"]  # sorted
     assert client.outfits[o["id"]]["item_ids"] == ["a", "b", "c"]
 
@@ -122,22 +124,6 @@ def test_generate_needs_shoes(client, monkeypatch):
     assert r.status_code == 400 and "shoes" in r.json()["detail"]
 
 
-def test_tryon_falls_back_without_mannequin(client, monkeypatch, tmp_path):
-    login(client)
-    monkeypatch.setattr(ai, "outfit_chat", lambda p, history=None: (
-        {"outfits": [{"name": "X", "items": ["i1", "i2", "i3"], "explanation": ""}]}, []))
-    oid = client.post("/api/outfits/generate", json={"city": "X"}).json()["outfits"][0]["id"]
-
-    from io import BytesIO
-    from PIL import Image
-    buf = BytesIO()
-    Image.new("RGB", (50, 80), "red").save(buf, "PNG")
-    monkeypatch.setattr(db, "download", lambda p: buf.getvalue())
-    monkeypatch.setattr(get_settings(), "mannequin_path", str(tmp_path / "missing.png"))
-    r = client.post(f"/api/outfits/{oid}/tryon").json()
-    assert r["fallback"] == "collage" and "mannequin" in r["message"].lower()
-
-
 def test_replace_photo_keeps_tags(client, monkeypatch):
     login(client)
     from io import BytesIO
@@ -155,26 +141,6 @@ def test_replace_photo_keeps_tags(client, monkeypatch):
     assert body["image_path"] == uploaded[0] and body["image_path"] != ITEMS[0]["image_path"]
     assert body["subcategory"] == "sweater"  # tags untouched
     assert removed == ["items/a/photo.jpg", "items/a/cutout.png"]
-
-
-def test_tryon_partial_result_not_cached(client, monkeypatch):
-    login(client)
-    monkeypatch.setattr(ai, "outfit_chat", lambda p, history=None: (
-        {"outfits": [{"name": "X", "items": ["i1", "i2", "i3"], "explanation": ""}]}, []))
-    oid = client.post("/api/outfits/generate", json={"city": "X"}).json()["outfits"][0]["id"]
-    from io import BytesIO
-    from PIL import Image
-    buf = BytesIO()
-    Image.new("RGB", (50, 80), "red").save(buf, "PNG")
-    monkeypatch.setattr(db, "download", lambda p: buf.getvalue())
-    monkeypatch.setattr(db, "upload", lambda path, data, ct: path)
-    from app import tryon
-    seen = []
-    monkeypatch.setattr(tryon, "render", lambda steps: seen.append([k for _, k in steps]) or (b"jpg", "Only partly dressed: quota"))
-    r = client.post(f"/api/outfits/{oid}/tryon").json()
-    assert seen == [["upper_body", "lower_body"]]
-    assert r["message"].startswith("Only partly") and r["url"]
-    assert not client.outfits[oid].get("tryon_path")  # not cached -> can retry
 
 
 def test_item_update_accepts_never(client, monkeypatch):

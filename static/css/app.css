@@ -148,7 +148,7 @@ nav.tabs a.active { color: var(--accent); }
 .outfit { scroll-snap-align: center; margin: 0; display: flex; flex-direction: column; }
 .outfit h3 { margin: 0 0 8px; font-size: 1.1rem; }
 .outfit p { margin: 10px 0; font-size: .92rem; color: var(--muted); flex: 1; }
-.outfit .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.outfit .actions { display: grid; }
 
 .collage {
   display: grid; grid-template-columns: 2fr 1fr; gap: 6px;
@@ -161,7 +161,6 @@ nav.tabs a.active { color: var(--accent); }
 .collage .main img.dress { max-height: 260px; }
 .collage .main img.shoes { max-height: 80px; }
 .collage .side img { max-height: 120px; }
-.tryon-img { width: 100%; border-radius: 14px; display: block; }
 .outfit .kicker { font-size: .75rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--accent); }
 .pack { display: flex; align-items: center; gap: 8px; margin: -2px 0 10px; flex-wrap: wrap; }
 .pack img { width: 44px; height: 44px; object-fit: contain; background: var(--surface-2); border-radius: 10px; padding: 3px; }

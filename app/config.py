@@ -28,16 +28,10 @@ class Settings(BaseSettings):
     rembg_enabled: bool = True
     rembg_model: str = "silueta"  # u2net quality, 43 MB; or "u2netp" (tiny), "u2net"
 
-    # Virtual try-on (Hugging Face Space via gradio_client)
-    hf_token: str = ""
-    tryon_space: str = "franciszzj/Leffa"
-    tryon_api_name: str = "/leffa_predict_vt"
-    tryon_timeout_seconds: float = 120.0
-    mannequin_path: str = "static/img/mannequin.png"
-
     # Behaviour
     outfits_per_request: int = 3
-    avoid_recent_days: int = 3
+    avoid_recent_days: int = 3  # worn
+    avoid_suggested_days: int = 4  # suggested, worn or not
 
 
 @lru_cache
