@@ -115,6 +115,10 @@ async function loadWeather() {
   }
 }
 
+// After the first look-up only the coordinates are sent, so the server can't name the place: use the name
+// saved with them (the city found, or "My location" for GPS).
+const placeName = (w) => (loc?.label && loc.lat === w.lat && loc.lon === w.lon ? loc.label : w.label);
+
 function renderWeather(w) {
   const s = w.summary || {};
   // today: the weather now; another day: its warmest moment and the usual sky
@@ -124,7 +128,7 @@ function renderWeather(w) {
     <div class="wx-head">
       <span class="wx-temp">${Math.round(cur.temp ?? s.temp_max)}°</span>
       <span>${esc(cur.desc || s.conditions || "")}</span>
-      <span class="muted small">· ${esc(w.label)} · ${Math.round(s.temp_min)}° / ${Math.round(s.temp_max)}°${s.precip_prob_max >= 30 ? ` · rain ${s.precip_prob_max}%` : ""}</span>
+      <span class="muted small">· ${esc(placeName(w))} · ${Math.round(s.temp_min)}° / ${Math.round(s.temp_max)}°${s.precip_prob_max >= 30 ? ` · rain ${s.precip_prob_max}%` : ""}</span>
     </div>
     <div class="hours">${w.hours.map((r) => `
       <div class="hour"><span class="muted">${r.hour}:00</span><b>${Math.round(r.temp)}°</b>

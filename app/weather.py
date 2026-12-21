@@ -99,10 +99,13 @@ def _get(url: str, params: dict, timeout: float = 15) -> dict:
 
 
 def geocode(city: str) -> dict | None:
-    results = _get(GEOCODE_URL, {"name": city, "count": 1, "language": "en"}).get("results") or []
+    # Romanian: in English, "București" / "Bucuresti" only find the Bucureștii Noi neighbourhood
+    results = _get(GEOCODE_URL, {"name": city, "count": 5, "language": "ro"}).get("results") or []
     if not results:
         return None
-    g = results[0]
+    # a town or city, not a neighbourhood (PPLX) or an airport, when there is one
+    towns = [r for r in results if str(r.get("feature_code") or "").startswith("PPL") and r.get("feature_code") != "PPLX"]
+    g = (towns or results)[0]
     label = ", ".join(x for x in [g.get("name"), g.get("country")] if x)
     return {"lat": g["latitude"], "lon": g["longitude"], "label": label}
 

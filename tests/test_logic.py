@@ -582,3 +582,18 @@ def test_weather_service_errors_are_retried_and_explained(monkeypatch):
         raise AssertionError("expected WeatherError")
     except weather.WeatherError as e:
         assert "start_date" in str(e) and answers == []
+
+
+def test_geocode_asks_in_romanian_and_skips_neighbourhoods(monkeypatch):
+    asked = []
+
+    def fake_get(url, params, timeout=15):
+        asked.append(params)
+        return {"results": [
+            {"name": "Bucureştii Noi", "country": "România", "feature_code": "PPLX", "latitude": 1, "longitude": 2},
+            {"name": "București", "country": "România", "feature_code": "PPLC", "latitude": 44.43, "longitude": 26.1},
+        ]}
+
+    monkeypatch.setattr(weather, "_get", fake_get)
+    assert weather.geocode("Bucuresti") == {"lat": 44.43, "lon": 26.1, "label": "București, România"}
+    assert asked[0]["language"] == "ro"
