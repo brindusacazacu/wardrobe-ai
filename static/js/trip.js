@@ -72,13 +72,41 @@ function weatherLine(d) {
     + (d.estimate ? " · based on last year" : "");
 }
 
+// ---------- after an outfit was edited: packing list + laundry warnings from the outfits again ----------
+const ORDER = { outerwear: 0, top: 1, dress: 2, bottom: 3, legwear: 4, shoes: 5, accessory: 6 }; // as on the server
+const itemLabel = (it) => [it.color, it.subcategory || it.category].filter(Boolean).join(" ");
+
+/** Same rule as outfits.wears_left on the server: wears before a wash, null = never needs one. */
+function wearsLeft(it) {
+  const after = it.wash_after ?? 2;
+  return after === 0 ? null : Math.max(1, after - (it.wears_since_wash || 0));
+}
+
+function replan() {
+  const byId = new Map(), days = new Map(); // item id -> item, item id -> set of trip days
+  trip.days.forEach((d) => d.outfits.forEach((o) => [...o.items, ...(o.pack || [])].forEach((it) => {
+    if (!byId.has(it.id)) byId.set(it.id, it);
+    if (!days.has(it.id)) days.set(it.id, new Set());
+    days.get(it.id).add(d.day);
+  })));
+  trip.packing = [...byId.values()].sort((a, b) => (ORDER[a.category] ?? 9) - (ORDER[b.category] ?? 9));
+  trip.packed = Object.fromEntries(Object.entries(trip.packed).filter(([id]) => byId.has(id)));
+  trip.warnings = trip.packing.flatMap((it) => {
+    const left = wearsLeft(it), n = days.get(it.id).size;
+    return left !== null && n > left ? [`${itemLabel(it)}: planned for ${n} days, needs a wash after ${left}`] : [];
+  });
+}
+
 function render() {
   if (!trip) return;
   $("results").classList.remove("hidden");
   const n = trip.days.length;
   $("tripTitle").textContent = `${trip.label} · ${n} ${n === 1 ? "day" : "days"}`;
+  renderPacking();
+  renderDays();
+}
 
-  // packing list
+function renderPacking() {
   const box = $("packlist");
   box.innerHTML = "";
   const updateCount = () => {
@@ -100,8 +128,9 @@ function render() {
   });
   updateCount();
   $("warnings").innerHTML = (trip.warnings || []).map((w) => `<li>🧺 ${esc(w)}</li>`).join("");
+}
 
-  // days
+function renderDays() {
   const list = $("dayList");
   list.innerHTML = "";
   trip.days.forEach((d) => {
@@ -112,7 +141,8 @@ function render() {
     const holder = sec.querySelector("div");
     if (!d.outfits.length) holder.append(h(`<p class="card muted">No outfit for this day. Tap “Again” to re-plan.</p>`));
     d.outfits.forEach((o) => holder.append(outfitCard(o, {
-      onChange: save,
+      onChange: () => { replan(); save(); renderPacking(); },
+      editable: true,
       kicker: d.outfits.length > 1 ? (o.evening ? "Evening" : "Day") : "",
       canWear: d.date <= today,
       wearLabel: d.date <= today ? "👕 Wear this today" : "👕 Wear (on the day)",
