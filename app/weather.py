@@ -5,7 +5,12 @@ from __future__ import annotations
 import re
 from datetime import date, datetime, timedelta
 
+import logging
+import time
+
 import httpx
+
+log = logging.getLogger("dulap.weather")
 
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
@@ -24,10 +29,37 @@ WMO = {
 }
 
 
+class WeatherError(Exception):
+    """Open-Meteo could not be reached or refused the request; the message says why, for the user."""
+
+
+def _get(url: str, params: dict, timeout: float = 15) -> dict:
+    """GET an Open-Meteo endpoint; one retry for hiccups (timeouts, 5xx, 429)."""
+    for attempt in (1, 2):
+        try:
+            r = httpx.get(url, params=params, timeout=timeout)
+        except httpx.HTTPError as e:
+            log.warning("Open-Meteo request failed (%s): %r", url, e)
+            if attempt == 2:
+                raise WeatherError(f"Could not reach the weather service ({type(e).__name__}). Please try again.")
+            time.sleep(1)
+            continue
+        if r.status_code < 400:
+            return r.json()
+        try:
+            reason = r.json().get("reason") or ""
+        except ValueError:
+            reason = r.text[:200]
+        log.warning("Open-Meteo answered %s for %s: %s", r.status_code, r.url, reason)
+        if attempt == 2 or not (r.status_code == 429 or r.status_code >= 500):
+            raise WeatherError(f"The weather service answered {r.status_code}"
+                               + (f": {reason}" if reason else "") + ". Please try again later.")
+        time.sleep(1)
+    raise AssertionError("unreachable")
+
+
 def geocode(city: str) -> dict | None:
-    r = httpx.get(GEOCODE_URL, params={"name": city, "count": 1, "language": "en"}, timeout=15)
-    r.raise_for_status()
-    results = r.json().get("results") or []
+    results = _get(GEOCODE_URL, {"name": city, "count": 1, "language": "en"}).get("results") or []
     if not results:
         return None
     g = results[0]
@@ -44,9 +76,7 @@ def fetch_forecast(lat: float, lon: float) -> dict:
         "timezone": "auto",
         "forecast_days": 2,
     }
-    r = httpx.get(FORECAST_URL, params=params, timeout=15)
-    r.raise_for_status()
-    return r.json()
+    return _get(FORECAST_URL, params)
 
 
 def today_hours(forecast: dict, day: str | None = None, start_hour: int = 6, end_hour: int = 23) -> list[dict]:
@@ -212,9 +242,7 @@ def last_year(d: date) -> date:
 def _fetch_range(url: str, lat: float, lon: float, start: date, end: date, hourly: str) -> dict:
     params = {"latitude": lat, "longitude": lon, "hourly": hourly, "timezone": "auto",
               "start_date": start.isoformat(), "end_date": end.isoformat()}
-    r = httpx.get(url, params=params, timeout=20)
-    r.raise_for_status()
-    return r.json()
+    return _get(url, params, timeout=20)
 
 
 def split_days(days: list[date], today: date) -> tuple[list[date], list[date]]:

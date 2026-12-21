@@ -10,7 +10,6 @@ from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-import httpx
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -376,9 +375,8 @@ def _day_weather(lat: float | None, lon: float | None, city: str | None, day: da
         return weather.get_day(lat, lon, city, day)
     except ValueError as e:
         raise HTTPException(400, str(e))
-    except httpx.HTTPError:
-        log.warning("Weather lookup failed", exc_info=True)
-        raise HTTPException(502, "Could not get the weather forecast. Please try again.")
+    except weather.WeatherError as e:
+        raise HTTPException(502, str(e))
 
 
 @app.get("/api/weather")
@@ -547,6 +545,8 @@ def generate_trip(body: TripRequest):
         wx = weather.get_trip(body.lat, body.lon, body.city, body.start, body.days)
     except ValueError as e:
         raise HTTPException(400, str(e))
+    except weather.WeatherError as e:
+        raise HTTPException(502, str(e))
 
     items = [it for it in db.list_items(clean=True) if not occasion.needs_base(it)]
     missing = _enough_items(items)

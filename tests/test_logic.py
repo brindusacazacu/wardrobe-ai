@@ -556,3 +556,29 @@ def test_weather_rules_the_chosen_piece_alone_breaks_are_forgiven():
     o = {"items": [sweater, jeans, ANCHOR_W[8], tights]}
     outfits.fix_legwear(o, cold, ANCHOR_W, anchor=tights["id"])
     assert tights in o["items"]  # never dropped by the repair
+
+
+def test_weather_service_errors_are_retried_and_explained(monkeypatch):
+    import httpx
+    answers = []
+
+    def fake_get(url, params=None, timeout=None):
+        status, body = answers.pop(0)
+        return httpx.Response(status, json=body, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(weather.httpx, "get", fake_get)
+    monkeypatch.setattr(weather.time, "sleep", lambda s: None)
+    answers[:] = [(429, {"reason": "Daily API request limit exceeded"}), (200, {"ok": 1})]
+    assert weather._get("https://x", {}) == {"ok": 1}  # retried once
+    answers[:] = [(429, {"reason": "Daily API request limit exceeded"})] * 2
+    try:
+        weather._get("https://x", {})
+        raise AssertionError("expected WeatherError")
+    except weather.WeatherError as e:
+        assert "429" in str(e) and "limit exceeded" in str(e)
+    answers[:] = [(400, {"reason": "Parameter 'start_date' is out of range"})]  # not retried
+    try:
+        weather._get("https://x", {})
+        raise AssertionError("expected WeatherError")
+    except weather.WeatherError as e:
+        assert "start_date" in str(e) and answers == []
