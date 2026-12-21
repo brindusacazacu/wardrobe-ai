@@ -19,7 +19,7 @@ from postgrest.exceptions import APIError
 
 from . import ai, db, images, laundry, occasion, outfits, weather
 from .config import get_settings
-from .models import (GarmentTags, GenerateRequest, ItemCreate, ItemUpdate, LoginRequest, TripRequest,
+from .models import (GarmentTags, GenerateRequest, ItemCreate, ItemUpdate, LoginRequest, OutfitEdit, TripRequest,
                      UploadDiscard, WeatherRequest, default_wash_after)
 
 logging.basicConfig(level=logging.INFO)
@@ -622,6 +622,34 @@ def _weather_text(summary: dict) -> str:
         return ""
     return (f"{summary.get('temp_min')}–{summary.get('temp_max')}°C, {summary.get('conditions', '')}, "
             f"rain up to {summary.get('precip_prob_max')}%")
+
+
+EDITED = "Edited by you."
+
+
+@app.patch("/api/outfits/{outfit_id}")
+def edit_outfit(outfit_id: str, body: OutfitEdit):
+    """Swap, add or remove pieces of a suggested outfit. Only the basics are enforced (top + bottom or a
+    dress, one pair of shoes...): the rest is the user's choice."""
+    outfit = db.get_outfit(outfit_id)
+    if not outfit:
+        raise HTTPException(404, "Outfit not found")
+    if outfit.get("worn"):
+        raise HTTPException(400, "This outfit was already worn, so it can't be changed.")
+    ids = list(dict.fromkeys(body.item_ids))
+    items = db.get_items(ids)
+    by_id = {it["id"]: it for it in items}
+    if len(by_id) != len(ids):
+        raise HTTPException(400, "Some of these pieces are no longer in your wardrobe.")
+    dirty = [_item_name(it) for it in items if not it.get("is_clean", True)]
+    if dirty:
+        raise HTTPException(400, f"In the laundry: {', '.join(dirty)}. Choose something clean.")
+    problems = outfits.validate_outfit(ids, by_id)
+    if problems:
+        raise HTTPException(400, "The outfit " + "; ".join(problems) + ".")
+    its = outfits.sort_items(items)
+    db.update_outfit(outfit_id, {"item_ids": [it["id"] for it in its], "explanation": EDITED})
+    return {"id": outfit_id, "items": db.with_urls(its), "explanation": EDITED, "edited": True}
 
 
 @app.post("/api/outfits/{outfit_id}/wear")

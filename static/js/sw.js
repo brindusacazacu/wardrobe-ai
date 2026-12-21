@@ -1,6 +1,6 @@
 // Minimal service worker: caches the app shell so the PWA installs and opens fast.
 // API calls and photos always go to the network (fresh data).
-const CACHE = "dulap-v7";
+const CACHE = "dulap-v8";
 const SHELL = [
   "/static/css/app.css",
   "/static/js/common.js",

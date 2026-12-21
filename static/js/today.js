@@ -255,7 +255,7 @@ function renderOutfits(outfits) {
     if (pick) store.set(pKey, list[0]); // e.g. it was worn
   };
   list.forEach((o) => {
-    const opts = { kicker: o.id === pick?.id ? "⭐ Your pick" : "", onChange: save };
+    const opts = { kicker: o.id === pick?.id ? "⭐ Your pick" : "", onChange: save, editable: true };
     if (!isToday()) {
       opts.pick = {
         picked: o.id === pick?.id, label: `📌 Pick for ${when}`, pickedLabel: `✓ Picked for ${when}`,

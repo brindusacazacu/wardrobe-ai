@@ -120,6 +120,11 @@ class GenerateRequest(BaseModel):
     fetched: list[Fetched] | None = None  # weather fetched by the phone (see WeatherRequest)
 
 
+class OutfitEdit(BaseModel):
+    """The pieces of a suggested outfit after the user changed it."""
+    item_ids: list[str] = Field(min_length=1, max_length=15)
+
+
 class TripRequest(BaseModel):
     lat: float | None = None
     lon: float | None = None

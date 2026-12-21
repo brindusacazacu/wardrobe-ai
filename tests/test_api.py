@@ -357,3 +357,29 @@ def test_phone_fetches_the_weather_for_the_server(client, monkeypatch):
     monkeypatch.setattr(ai, "outfit_chat", lambda *a, **k: (_ for _ in ()).throw(AssertionError("AI called")))
     r = client.post("/api/outfits/generate", json={"lat": 1.5, "lon": 2.5, "day": day, "fetched": []})
     assert r.status_code == 428 and r.json()["fetch"][0]["params"]["latitude"] == 1.5
+
+
+def test_edit_outfit(client, monkeypatch):
+    login(client)
+    skirt = {**ITEMS[1], "id": "s", "subcategory": "skirt", "color": "black"}
+    tee = {**ITEMS[0], "id": "t", "subcategory": "t-shirt", "is_clean": False}
+    wardrobe = ITEMS + [skirt, tee]
+    monkeypatch.setattr(db, "get_items", lambda ids: [dict(i) for i in wardrobe if i["id"] in ids])
+    monkeypatch.setattr(ai, "outfit_chat", lambda p, history=None: (
+        {"outfits": [{"name": "X", "items": ["i1", "i2", "i3"], "explanation": "why"}]}, []))
+    oid = client.post("/api/outfits/generate", json={"city": "B"}).json()["outfits"][0]["id"]
+
+    r = client.patch(f"/api/outfits/{oid}", json={"item_ids": ["c", "s", "a"]})  # jeans -> skirt
+    assert r.status_code == 200, r.text
+    assert [i["id"] for i in r.json()["items"]] == ["a", "s", "c"] and r.json()["edited"] is True
+    assert client.outfits[oid]["item_ids"] == ["a", "s", "c"] and client.outfits[oid]["explanation"] == "Edited by you."
+
+    bad = client.patch(f"/api/outfits/{oid}", json={"item_ids": ["a", "s"]})
+    assert bad.status_code == 400 and "shoes" in bad.json()["detail"]
+    assert "laundry" in client.patch(f"/api/outfits/{oid}", json={"item_ids": ["t", "s", "c"]}).json()["detail"]
+    assert client.patch(f"/api/outfits/{oid}", json={"item_ids": ["a", "zz", "c"]}).status_code == 400
+    assert client.patch("/api/outfits/nope", json={"item_ids": ["a"]}).status_code == 404
+
+    client.post(f"/api/outfits/{oid}/wear")
+    r = client.patch(f"/api/outfits/{oid}", json={"item_ids": ["a", "b", "c"]})
+    assert r.status_code == 400 and "already worn" in r.json()["detail"]
