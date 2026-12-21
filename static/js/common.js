@@ -31,9 +31,44 @@ export async function api(path, opts = {}) {
       // came from the hosting platform, not the app: server restarting (new version) or waking up
       throw new Error("The server is restarting or waking up. Wait a few seconds, then tap Retry.");
     }
-    throw new Error(data.detail || `Error ${res.status}`);
+    const err = new Error(data.detail || `Error ${res.status}`);
+    err.status = res.status;
+    err.fetch = data.fetch; // 428: weather requests the phone has to make (see apiWeather)
+    throw err;
   }
   return data;
+}
+
+/** One Open-Meteo request asked for by the server, made from the phone. */
+async function openMeteo({ url, params }) {
+  const q = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]));
+  const res = await fetch(`${url}?${q}`);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok && !body.reason) throw new Error(`Weather service error ${res.status}`);
+  return body; // an Open-Meteo error ({error, reason}) is passed on: the server words it for the user
+}
+
+/**
+ * POST `json` to an endpoint that needs the weather. Open-Meteo limits requests per IP and the server's IP
+ * is shared with many other apps, so the phone fetches the weather itself: the server answers 428 with the
+ * requests it needs, the phone makes them and sends the call again with the answers.
+ * If the phone can't reach Open-Meteo, the server fetches it as before.
+ */
+export async function apiWeather(path, json) {
+  const fetched = [];
+  for (let round = 0; round < 6; round++) {
+    try {
+      return await api(path, { json: { ...json, fetched } });
+    } catch (e) {
+      if (e.status !== 428 || !e.fetch?.length) throw e;
+      try {
+        for (const r of e.fetch) fetched.push({ ...r, body: await openMeteo(r) });
+      } catch {
+        return api(path, { json }); // no direct connection to the weather service: let the server try
+      }
+    }
+  }
+  throw new Error("Could not get the weather. Please try again.");
 }
 
 export function esc(s) {

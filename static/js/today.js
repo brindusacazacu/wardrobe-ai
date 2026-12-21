@@ -1,4 +1,4 @@
-import { api, esc, h, nav, registerSW, toast } from "./common.js";
+import { api, apiWeather, esc, h, nav, registerSW, toast } from "./common.js";
 import { outfitCard } from "./outfit-card.js";
 
 nav("today");
@@ -94,19 +94,19 @@ $("anchorClear").addEventListener("click", clearAnchor);
 const GEN_LABEL = () => (anchor ? "✨ Outfits with this piece" : "✨ Suggest outfits");
 
 // ---------- location + weather ----------
-function locQuery() {
+function locBody() {
   if (!loc) return null;
-  return loc.lat != null ? `lat=${loc.lat}&lon=${loc.lon}` : `city=${encodeURIComponent(loc.city)}`;
+  return loc.lat != null ? { lat: loc.lat, lon: loc.lon } : { city: loc.city };
 }
 
 async function loadWeather() {
-  const q = locQuery();
-  if (!q) return;
+  const where = locBody();
+  if (!where) return;
   const box = $("wx"), forDay = day;
   box.classList.remove("hidden");
   box.innerHTML = `<div class="row"><div class="spinner"></div><span class="muted">Loading weather…</span></div>`;
   try {
-    const w = await api("/api/weather?" + q + (isToday() ? "" : "&day=" + day));
+    const w = await apiWeather("/api/weather", { ...where, ...(isToday() ? {} : { day }) });
     if (forDay !== day) return; // the user picked another day meanwhile
     if (loc.city) { loc = { lat: w.lat, lon: w.lon, label: w.label }; store.set("loc", loc); }
     renderWeather(w);
@@ -213,13 +213,13 @@ async function generate() {
   $("gen").innerHTML = `<div class="spinner"></div> Thinking…`;
   try {
     const body = {
-      ...(loc.lat != null ? { lat: loc.lat, lon: loc.lon } : { city: loc.city }),
+      ...locBody(),
       slots: slots.filter((s) => s.time || s.activity),
       note: $("note").value.trim(),
       ...(isToday() ? {} : { day }),
       ...(anchor ? { anchor_item_id: anchor.id } : {}),
     };
-    const res = await api("/api/outfits/generate", { json: body });
+    const res = await apiWeather("/api/outfits/generate", body);
     store.set(key, res.outfits);
     store.set(tKey, res.tip);
     if (forDay !== day || key !== outfitsKey()) return toast(`Outfits for ${dayName(forDay)} are ready`);

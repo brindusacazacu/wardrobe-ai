@@ -1,4 +1,4 @@
-import { api, esc, h, nav, registerSW, toast } from "./common.js";
+import { api, apiWeather, esc, h, nav, registerSW, toast } from "./common.js";
 import { outfitCard } from "./outfit-card.js";
 
 nav("trip");
@@ -46,9 +46,8 @@ async function generate() {
   btns.forEach((b) => (b.disabled = true));
   $("gen").innerHTML = `<div class="spinner"></div> Planning ${f.days} ${f.days === 1 ? "day" : "days"}…`;
   try {
-    const res = await api("/api/trips/generate", {
-      json: { city: f.city, start: f.start, days: f.days, per_day: f.perDay, note: f.note },
-    });
+    const res = await apiWeather("/api/trips/generate",
+      { city: f.city, start: f.start, days: f.days, per_day: f.perDay, note: f.note });
     trip = { ...res, packed: {} };
     save();
     render();

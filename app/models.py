@@ -88,6 +88,21 @@ class ItemUpdate(BaseModel):
     wash_after: int | None = Field(None, ge=0, le=30)  # 0 = never
 
 
+class Fetched(BaseModel):
+    """An Open-Meteo answer the phone fetched for the server (the server's shared IP is rate-limited)."""
+    url: str
+    params: dict
+    body: dict
+
+
+class WeatherRequest(BaseModel):
+    lat: float | None = None
+    lon: float | None = None
+    city: str | None = None
+    day: date | None = None
+    fetched: list[Fetched] | None = None  # None = the server fetches the weather itself
+
+
 class Slot(BaseModel):
     time: str = ""  # "09:00-17:00" or "18:00"
     activity: str = ""
@@ -102,6 +117,7 @@ class GenerateRequest(BaseModel):
     exclude_item_ids: list[str] = Field(default_factory=list)
     day: date | None = None  # plan for another day (None = today)
     anchor_item_id: str | None = None  # every outfit is built around this piece
+    fetched: list[Fetched] | None = None  # weather fetched by the phone (see WeatherRequest)
 
 
 class TripRequest(BaseModel):
@@ -112,6 +128,7 @@ class TripRequest(BaseModel):
     days: int = Field(3, ge=1, le=14)
     per_day: int = Field(1, ge=1, le=2)  # 2 = a daytime and an evening outfit
     note: str = ""
+    fetched: list[Fetched] | None = None
 
 
 class LoginRequest(BaseModel):

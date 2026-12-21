@@ -318,3 +318,42 @@ def test_generate_around_a_chosen_item(client, monkeypatch):
     monkeypatch.setattr(db, "get_item", lambda iid: dict(tights))
     r = client.post("/api/outfits/generate", json={"city": "X", "anchor_item_id": "t"})
     assert r.status_code == 400 and "skirt" in r.json()["detail"]
+
+
+def test_phone_fetches_the_weather_for_the_server(client, monkeypatch):
+    """Open-Meteo rate-limits the server's shared IP: the server says what to fetch, the phone fetches it."""
+    from datetime import date, timedelta
+    import httpx
+    login(client)
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: (_ for _ in ()).throw(AssertionError("server fetched")))
+    day = (date.today() + timedelta(days=2)).isoformat()
+    body = {"city": "București", "day": day, "fetched": []}
+
+    def open_meteo(req):  # what the phone would get
+        if "geocoding" in req["url"]:
+            return {"results": [{"latitude": 44.43, "longitude": 26.1, "name": "București", "country": "Romania"}]}
+        assert req["params"]["start_date"] == day and req["params"]["latitude"] == 44.43
+        times = [f"{day}T{h:02d}:00" for h in range(24)]
+        return {"hourly": {"time": times, "temperature_2m": [9.0] * 24, "apparent_temperature": [7.0] * 24,
+                           "precipitation_probability": [0] * 24, "precipitation": [0.0] * 24,
+                           "weather_code": [3] * 24, "wind_speed_10m": [4.0] * 24}}
+
+    rounds = 0
+    while True:
+        r = client.post("/api/weather", json=body)
+        if r.status_code != 428:
+            break
+        rounds += 1
+        body["fetched"] += [{**req, "body": open_meteo(req)} for req in r.json()["fetch"]]
+    assert r.status_code == 200, r.text
+    assert rounds == 2 and r.json()["label"] == "București, Romania" and r.json()["summary"]["feels_min"] == 7
+
+    # an Open-Meteo error the phone got is explained, not retried forever
+    body["fetched"][-1]["body"] = {"error": True, "reason": "Daily API request limit exceeded"}
+    r = client.post("/api/weather", json=body)
+    assert r.status_code == 502 and "limit exceeded" in r.json()["detail"]
+
+    # generate goes through the same exchange before any AI call
+    monkeypatch.setattr(ai, "outfit_chat", lambda *a, **k: (_ for _ in ()).throw(AssertionError("AI called")))
+    r = client.post("/api/outfits/generate", json={"lat": 1.5, "lon": 2.5, "day": day, "fetched": []})
+    assert r.status_code == 428 and r.json()["fetch"][0]["params"]["latitude"] == 1.5

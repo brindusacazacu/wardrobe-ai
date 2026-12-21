@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hmac
+from contextlib import nullcontext
 import logging
 import re
 import threading
@@ -19,7 +20,7 @@ from postgrest.exceptions import APIError
 from . import ai, db, images, laundry, occasion, outfits, weather
 from .config import get_settings
 from .models import (GarmentTags, GenerateRequest, ItemCreate, ItemUpdate, LoginRequest, TripRequest,
-                     UploadDiscard, default_wash_after)
+                     UploadDiscard, WeatherRequest, default_wash_after)
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("dulap")
@@ -106,6 +107,18 @@ def _supabase_error(_, exc):
     if "permission denied" in msg:
         msg += " – run the GRANT line from supabase/schema.sql in the Supabase SQL Editor, and use the sb_secret_ key."
     return JSONResponse({"detail": f"Database error: {msg}"}, status_code=503)
+
+
+@app.exception_handler(weather.NeedFetch)
+def _need_fetch(_, exc):
+    # not an error: the phone makes this weather request and repeats the call with the answer
+    return JSONResponse({"detail": "The weather has to be fetched by the phone first.", "fetch": [exc.request]},
+                        status_code=428)
+
+
+def _weather_source(fetched) -> object:
+    """Weather fetched by the phone when it sent some (even none yet), else by the server."""
+    return weather.from_phone([f.model_dump() for f in fetched]) if fetched is not None else nullcontext()
 
 
 @app.exception_handler(ai.AIError)
@@ -362,7 +375,7 @@ def wash_all():
 PLAN_AHEAD = weather.FORECAST_DAYS_MAX - 1  # the furthest day the forecast covers
 
 
-def _day_weather(lat: float | None, lon: float | None, city: str | None, day: date | None) -> dict:
+def _day_weather(lat: float | None, lon: float | None, city: str | None, day: date | None, fetched=None) -> dict:
     """Hourly weather for `day` (None = today). Days the forecast doesn't cover are refused."""
     if day is not None:
         # the phone sends its own date: allow a day of time-zone difference with the server
@@ -372,7 +385,8 @@ def _day_weather(lat: float | None, lon: float | None, city: str | None, day: da
         if day > today + timedelta(days=PLAN_AHEAD):
             raise HTTPException(400, f"The forecast only goes {PLAN_AHEAD} days ahead. Pick an earlier day.")
     try:
-        return weather.get_day(lat, lon, city, day)
+        with _weather_source(fetched):
+            return weather.get_day(lat, lon, city, day)
     except ValueError as e:
         raise HTTPException(400, str(e))
     except weather.WeatherError as e:
@@ -383,6 +397,11 @@ def _day_weather(lat: float | None, lon: float | None, city: str | None, day: da
 def get_weather(lat: float | None = None, lon: float | None = None, city: str | None = None,
                 day: date | None = None):
     return _day_weather(lat, lon, city, day)
+
+
+@app.post("/api/weather")
+def post_weather(body: WeatherRequest):
+    return _day_weather(body.lat, body.lon, body.city, body.day, body.fetched)
 
 
 # ---------------- outfits ----------------
@@ -400,7 +419,7 @@ def _enough_items(items: list[dict]) -> str | None:
 def generate_outfits(body: GenerateRequest):
     s = get_settings()
     anchor = _anchor_item(body.anchor_item_id)
-    wx = _day_weather(body.lat, body.lon, body.city, body.day)
+    wx = _day_weather(body.lat, body.lon, body.city, body.day, body.fetched)
 
     exclude = set(body.exclude_item_ids)
     items = [it for it in db.list_items(clean=True) if it["id"] not in exclude and not occasion.needs_base(it)]
@@ -542,7 +561,8 @@ def generate_trip(body: TripRequest):
     if body.start > today + timedelta(days=330):
         raise HTTPException(400, "Pick a start date within the next 11 months.")
     try:
-        wx = weather.get_trip(body.lat, body.lon, body.city, body.start, body.days)
+        with _weather_source(body.fetched):
+            wx = weather.get_trip(body.lat, body.lon, body.city, body.start, body.days)
     except ValueError as e:
         raise HTTPException(400, str(e))
     except weather.WeatherError as e:

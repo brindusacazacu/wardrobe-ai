@@ -7,6 +7,9 @@ from datetime import date, datetime, timedelta
 
 import logging
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
+from urllib.parse import urlencode
 
 import httpx
 
@@ -33,8 +36,45 @@ class WeatherError(Exception):
     """Open-Meteo could not be reached or refused the request; the message says why, for the user."""
 
 
+class NeedFetch(Exception):
+    """In phone mode: this Open-Meteo request must be made by the phone, then the call repeated."""
+
+    def __init__(self, url: str, params: dict):
+        super().__init__(url)
+        self.request = {"url": url, "params": params}
+
+
+# Open-Meteo limits requests per IP, and a free Render server shares its IP with many other apps, so the
+# shared daily limit runs out (429). The phone has its own IP: it makes the requests the server asks for
+# and sends the answers back (see from_phone). None = the server fetches itself.
+_from_phone: ContextVar[dict | None] = ContextVar("weather_from_phone", default=None)
+
+
+def _request_key(url: str, params: dict) -> str:
+    return url + "?" + urlencode(sorted((str(k), str(v)) for k, v in params.items()))
+
+
+@contextmanager
+def from_phone(fetched: list[dict]):
+    """Within this block, Open-Meteo answers come only from `fetched` ([{url, params, body}] made by the
+    phone); a request not among them raises NeedFetch."""
+    token = _from_phone.set({_request_key(f["url"], f["params"]): f["body"] for f in fetched})
+    try:
+        yield
+    finally:
+        _from_phone.reset(token)
+
+
 def _get(url: str, params: dict, timeout: float = 15) -> dict:
     """GET an Open-Meteo endpoint; one retry for hiccups (timeouts, 5xx, 429)."""
+    phone = _from_phone.get()
+    if phone is not None:
+        body = phone.get(_request_key(url, params))
+        if body is None:
+            raise NeedFetch(url, params)
+        if not isinstance(body, dict) or body.get("error"):
+            raise WeatherError("The weather service answered: " + str((body or {}).get("reason") or "an error"))
+        return body
     for attempt in (1, 2):
         try:
             r = httpx.get(url, params=params, timeout=timeout)
