@@ -100,6 +100,8 @@ class GenerateRequest(BaseModel):
     slots: list[Slot] = Field(default_factory=list)
     note: str = ""
     exclude_item_ids: list[str] = Field(default_factory=list)
+    day: date | None = None  # plan for another day (None = today)
+    anchor_item_id: str | None = None  # every outfit is built around this piece
 
 
 class TripRequest(BaseModel):

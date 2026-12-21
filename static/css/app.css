@@ -261,3 +261,12 @@ nav.tabs a.active { color: var(--accent); }
 }
 .warnings { margin: 10px 0 0; padding: 0; list-style: none; color: var(--muted); }
 .warnings li + li { margin-top: 4px; }
+
+/* Today: which day to plan + the piece the outfits are built around */
+.day-pick { margin: -6px 0 14px; }
+.date-chip { position: relative; display: inline-flex; align-items: center; gap: 4px; }
+.date-chip input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; padding: 0; border: 0; cursor: pointer; }
+.card.anchor { display: flex; align-items: center; gap: 12px; padding: 10px 12px; }
+.card.anchor img { width: 56px; height: 56px; object-fit: contain; border-radius: 10px; background: var(--bg); }
+.card.anchor .kicker { display: block; font-size: .75rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--accent); }
+.card.anchor .grow { flex: 1; min-width: 0; }

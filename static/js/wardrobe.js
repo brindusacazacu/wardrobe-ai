@@ -55,6 +55,7 @@ function edit(it) {
       <label class="btn ghost photo-btn" style="position:relative;overflow:hidden">📷 Replace photo
         <input type="file" accept="image/*" style="position:absolute;inset:0;opacity:0;cursor:pointer"></label>
     </div>
+    <a class="btn ghost block" data-a="style" href="/?item=${encodeURIComponent(it.id)}">✨ Suggest outfits with this</a>
     <div class="form"></div>
     <button class="btn primary block" data-a="save">Save</button>
     <div class="row">
@@ -122,6 +123,13 @@ function edit(it) {
   });
 
   saveBtn.addEventListener("click", async () => { if (await save()) close(); });
+  content.querySelector("[data-a=style]").addEventListener("click", async (e) => {
+    e.preventDefault();
+    const href = e.currentTarget.href; // currentTarget is gone after an await
+    if (!it.is_clean) return toast("This piece is in the laundry. Mark it as washed first.", true);
+    if (isDirty() && !(await save())) return; // keep the edits (e.g. a corrected category) before using the item
+    location.href = href;
+  });
   content.querySelector("[data-a=clean]").addEventListener("click", async () => {
     try {
       const updated = it.is_clean

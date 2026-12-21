@@ -10,6 +10,7 @@ from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import httpx
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -359,12 +360,31 @@ def wash_all():
 
 # ---------------- weather ----------------
 
-@app.get("/api/weather")
-def get_weather(lat: float | None = None, lon: float | None = None, city: str | None = None):
+PLAN_AHEAD = weather.FORECAST_DAYS_MAX - 1  # the furthest day the forecast covers
+
+
+def _day_weather(lat: float | None, lon: float | None, city: str | None, day: date | None) -> dict:
+    """Hourly weather for `day` (None = today). Days the forecast doesn't cover are refused."""
+    if day is not None:
+        # the phone sends its own date: allow a day of time-zone difference with the server
+        today = date.today()
+        if day < today - timedelta(days=1):
+            raise HTTPException(400, "This day is in the past. Pick today or a day ahead.")
+        if day > today + timedelta(days=PLAN_AHEAD):
+            raise HTTPException(400, f"The forecast only goes {PLAN_AHEAD} days ahead. Pick an earlier day.")
     try:
-        return weather.get_today(lat, lon, city)
+        return weather.get_day(lat, lon, city, day)
     except ValueError as e:
         raise HTTPException(400, str(e))
+    except httpx.HTTPError:
+        log.warning("Weather lookup failed", exc_info=True)
+        raise HTTPException(502, "Could not get the weather forecast. Please try again.")
+
+
+@app.get("/api/weather")
+def get_weather(lat: float | None = None, lon: float | None = None, city: str | None = None,
+                day: date | None = None):
+    return _day_weather(lat, lon, city, day)
 
 
 # ---------------- outfits ----------------
@@ -381,13 +401,13 @@ def _enough_items(items: list[dict]) -> str | None:
 @app.post("/api/outfits/generate")
 def generate_outfits(body: GenerateRequest):
     s = get_settings()
-    try:
-        wx = weather.get_today(body.lat, body.lon, body.city)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
+    anchor = _anchor_item(body.anchor_item_id)
+    wx = _day_weather(body.lat, body.lon, body.city, body.day)
 
     exclude = set(body.exclude_item_ids)
     items = [it for it in db.list_items(clean=True) if it["id"] not in exclude and not occasion.needs_base(it)]
+    if anchor:
+        items = [it for it in items if it["id"] != anchor["id"]] + [anchor]
     missing = _enough_items(items)
     if missing:
         raise HTTPException(400, missing)
@@ -410,15 +430,25 @@ def generate_outfits(body: GenerateRequest):
     past = db.recent_suggestions(s.avoid_suggested_days)
     suggested = Counter(i for ids in past for i in ids)
     main_ids = {it["id"] for it in items if it["category"] in outfits.MAIN_CLOTHES}
-    recent_keys = {frozenset(ids) & main_ids for ids in past}
+    # with a chosen piece, the outfits are about that piece: what was suggested lately doesn't matter
+    recent_keys = set() if anchor else {frozenset(ids) & main_ids for ids in past}
     summary = wx.get("summary") or {}
     pool = occasion.shortlist(items, code, sport, summary, body.note, suggested)
+    if anchor:
+        pool = outfits.around(pool, anchor)
+        missing = _anchor_partners(pool) or _enough_items(pool)
+        if missing:
+            raise HTTPException(400, f"Can't build an outfit with the {_item_name(anchor)}: {missing}")
     log.info("Dress code %s: %d of %d items shortlisted", code, len(pool), len(items))
 
+    anchor_id = anchor["id"] if anchor else None
     compact, by_ref = outfits.build_refs(pool)
-    prompt = outfits.build_outfit_prompt(compact, wx, slots, body.note, s.outfits_per_request, code)
+    anchor_ref = next((r for r, it in by_ref.items() if it["id"] == anchor_id), None)
+    when = "today" if body.day is None or body.day <= date.today() else wx["date"]
+    prompt = outfits.build_outfit_prompt(compact, wx, slots, body.note, s.outfits_per_request, code,
+                                         anchor_ref=anchor_ref, when=when)
     raw, history = ai.outfit_chat(prompt)
-    valid, errors, rule_breakers = outfits.check_outfits(raw, by_ref, wx, recent=recent_keys)
+    valid, errors, rule_breakers = outfits.check_outfits(raw, by_ref, wx, recent=recent_keys, anchor=anchor_id)
 
     if len(valid) < s.outfits_per_request and errors:
         log.info("Retrying outfit generation: %s", errors)
@@ -428,13 +458,14 @@ def generate_outfits(body: GenerateRequest):
         )
         try:
             raw2, _ = ai.outfit_chat("", history + [{"role": "user", "content": fix}])
-            valid2, _, rule_breakers2 = outfits.check_outfits(raw2, by_ref, wx, accepted=valid, recent=recent_keys)
+            valid2, _, rule_breakers2 = outfits.check_outfits(raw2, by_ref, wx, accepted=valid, recent=recent_keys,
+                                                              anchor=anchor_id)
             valid += valid2  # keep the good outfits from both attempts
             rule_breakers += rule_breakers2
         except ai.AIError:
             pass
 
-    valid = outfits.fill_up(valid, rule_breakers, s.outfits_per_request)
+    valid = outfits.fill_up(valid, rule_breakers, s.outfits_per_request, anchor_id)
     if not valid:
         # wardrobe can't satisfy every rule (e.g. nothing light enough) – show the best effort
         valid = rule_breakers[:1]
@@ -460,7 +491,41 @@ def generate_outfits(body: GenerateRequest):
             it.pop("_pack_only", None)
         result.append({"id": saved["id"], "name": o["name"], "explanation": o["explanation"],
                        "items": db.with_urls(its), "pack": db.with_urls(o["pack"])})
-    return {"weather": wx, "outfits": result, "dress_code": code, "tip": _coat_tip(items, summary)}
+    tip = _anchor_tip(anchor, summary) if anchor else None
+    return {"weather": wx, "outfits": result, "dress_code": code, "tip": tip or _coat_tip(items, summary),
+            "anchor_item_id": anchor_id}
+
+
+def _item_name(item: dict) -> str:
+    return " ".join(x for x in (item.get("color"), item.get("subcategory") or item.get("category")) if x)
+
+
+def _anchor_item(item_id: str | None) -> dict | None:
+    """The piece the user wants every outfit built around, if it can be worn today."""
+    if not item_id:
+        return None
+    item = db.get_item(item_id)
+    if not item:
+        raise HTTPException(404, "This item is no longer in your wardrobe.")
+    if not item.get("is_clean", True):
+        raise HTTPException(400, f"The {_item_name(item)} is in the laundry. Mark it as washed first.")
+    if occasion.needs_base(item):
+        raise HTTPException(400, f"The {_item_name(item)} is never suggested on its own, so outfits can't be built around it.")
+    return item
+
+
+def _anchor_partners(pool: list[dict]) -> str | None:
+    """Legwear needs a skirt, shorts or a dress to go with."""
+    if pool[0]["category"] == "legwear" and not outfits.bare_legs_possible(pool):
+        return "it needs a clean skirt, shorts or a dress."
+    return None
+
+
+def _anchor_tip(anchor: dict, summary: dict) -> str | None:
+    if not summary or not occasion.wrong_for_weather(anchor, summary):
+        return None
+    warm = (summary.get("temp_max") or 0) >= 27
+    return f"Heads up: the {_item_name(anchor)} is {'warm' if warm else 'light'} for this weather."
 
 
 def _coat_tip(items: list[dict], summary: dict) -> str | None:

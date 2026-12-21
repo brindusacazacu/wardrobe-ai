@@ -77,6 +77,8 @@ def build_outfit_prompt(
     note: str = "",
     n_outfits: int = 3,
     dress_code: str | None = None,
+    anchor_ref: str | None = None,
+    when: str = "today",
 ) -> str:
     day = {
         "location": weather.get("label"),
@@ -89,7 +91,7 @@ def build_outfit_prompt(
     }
     plan = slots or [{"time": "all day", "activity": "casual day out"}]
     parts = [
-        f"Create {n_outfits} different outfits for today.",
+        f"Create {n_outfits} different outfits for {when}.",
         "WEATHER: " + json.dumps(day, ensure_ascii=False),
         "ITINERARY: " + json.dumps(plan, ensure_ascii=False),
     ]
@@ -97,6 +99,10 @@ def build_outfit_prompt(
         parts.append("USER WISH: " + note.strip())
     if dress_code:
         parts.append("DRESS CODE: " + occasion.DRESS_CODES[dress_code])
+    if anchor_ref:
+        parts.append(f"MUST INCLUDE: the user wants to wear {anchor_ref}. EVERY outfit must contain {anchor_ref}: "
+                     "build each outfit around it and make the other pieces match it. Rule 9 still applies to "
+                     f"the other pieces; reusing {anchor_ref} in every outfit is required, not a repeat.")
     parts.append("WARDROBE (clean items only, one per line):\n" + wardrobe_table(compact_items))
     parts.append(OUTFIT_RULES)
     parts.append(OUTFIT_FORMAT)
@@ -143,9 +149,14 @@ def _bare_legs(items: list[dict]) -> bool:
     )
 
 
-def weather_problems(items: list[dict], weather: dict, wardrobe: list[dict]) -> list[str]:
+def bare_legs_possible(items: list[dict]) -> bool:
+    return any(_bare_legs([i]) for i in items)
+
+
+def weather_problems(items: list[dict], weather: dict, wardrobe: list[dict], anchor: str | None = None) -> list[str]:
     """Hard weather rules, checked in code (the model sometimes ignores them).
-    A rule only applies if the wardrobe actually has something that would satisfy it."""
+    A rule only applies if the wardrobe actually has something that would satisfy it.
+    anchor: id of the piece the user chose to wear; rules it alone breaks are not held against the outfit."""
     s = weather.get("summary") or {}
     if not s:
         return []
@@ -156,11 +167,14 @@ def weather_problems(items: list[dict], weather: dict, wardrobe: list[dict]) -> 
     problems = []
 
     # Only a real coat counts: demanding any "outerwear" put a blazer or a gilet in every single winter outfit
-    if (feels_min is not None and feels_min < 12 and occasion.warm_coats(wardrobe, feels_min)
+    chosen = lambda i: anchor is not None and i.get("id") == anchor  # noqa: E731
+    anchored_outer = any(chosen(i) and i["category"] == "outerwear" for i in items)  # no room for a coat
+    if (not anchored_outer and feels_min is not None and feels_min < 12 and occasion.warm_coats(wardrobe, feels_min)
             and not occasion.warm_coats(items, feels_min)):
         problems.append(f"it feels like {feels_min}°C: add warm outerwear (a coat, not a blazer or gilet)")
     body = [i for i in items if i["category"] in ("top", "dress", "outerwear")]  # a blazer is a layer too
     if (feels_min is not None and feels_min < 8 and len(body) == 1 and body[0]["warmth_level"] < 3
+            and not chosen(body[0])
             and has(lambda i: i["category"] == "top" and i["warmth_level"] >= 3)):
         problems.append(f"too thin for {feels_min}°C: use a warmer top or dress (or a 'blouse' piece under an 'over' piece)")
     legwear = [i for i in items if i["category"] == "legwear"]
@@ -172,10 +186,10 @@ def weather_problems(items: list[dict], weather: dict, wardrobe: list[dict]) -> 
         if feels_min < 5 and any(i["warmth_level"] <= 2 for i in legwear) and has(
                 lambda i: i["category"] == "legwear" and i["warmth_level"] >= 4):
             problems.append("too cold for sheer tights: use the warmest legwear")
-    if legwear and feels_min is not None and feels_min >= 18:
+    if legwear and feels_min is not None and feels_min >= 18 and not any(chosen(i) for i in legwear):
         problems.append(f"no legwear when it is {feels_min}°C or warmer")
     if temp_max is not None and temp_max >= 27:
-        hot = names(lambda i: i["category"] != "shoes"
+        hot = names(lambda i: i["category"] != "shoes" and not chosen(i)
                     and i["warmth_level"] >= (4 if i["category"] in ("bottom", "dress") else 3))
         if hot:
             problems.append(f"too warm for {temp_max}°C: {', '.join(hot)}")
@@ -184,27 +198,34 @@ def weather_problems(items: list[dict], weather: dict, wardrobe: list[dict]) -> 
     return problems
 
 
-def fix_legwear(outfit: dict, weather: dict, wardrobe: list[dict]) -> None:
+def fix_legwear(outfit: dict, weather: dict, wardrobe: list[dict], anchor: str | None = None) -> None:
     """Repair the model's most common slip here instead of rejecting the outfit: drop tights under trousers,
     add the warmest ones to bare legs in the cold."""
     feels_min = (weather.get("summary") or {}).get("feels_min")
     items = outfit["items"]
     if not _bare_legs(items):
-        outfit["items"] = [i for i in items if i["category"] != "legwear"]
+        outfit["items"] = [i for i in items if i["category"] != "legwear" or i.get("id") == anchor]
     elif feels_min is not None and feels_min < 15 and not any(i["category"] == "legwear" for i in items):
         tights = [i for i in wardrobe if i["category"] == "legwear"]
         if tights:
             outfit["items"] = items + [max(tights, key=lambda i: i["warmth_level"])]
 
 
-def fill_up(valid: list[dict], spare: list[dict], n: int) -> list[dict]:
+def _clash(a: dict, b: dict, anchor: str | None) -> bool:
+    """Too alike to show both: sharing a top, bottom or dress; with a chosen piece (shared by design, and
+    with a dress often the coat too) only being the very same outfit."""
+    ka, kb = _key(a, anchor), _key(b, anchor)
+    return ka == kb if anchor else bool(ka & kb)
+
+
+def fill_up(valid: list[dict], spare: list[dict], n: int, anchor: str | None = None) -> list[dict]:
     """Still fewer than n good outfits after the retry: complete them with rule-breakers that at least
     share no top, bottom or dress with the others and have no clashing pieces."""
     out = list(valid)
     for o in spare:
         if len(out) >= n:
             break
-        if not occasion.style_problems(o["items"]) and not any(_key(o) & _key(x) for x in out):
+        if not occasion.style_problems(o["items"]) and not any(_clash(o, x, anchor) for x in out):
             out.append(o)
     return out
 
@@ -235,23 +256,54 @@ def parse_outfit(o, by_ref: dict[str, dict], fallback_name: str) -> tuple[dict |
 MAIN_CLOTHES = ("top", "bottom", "dress")
 
 
-def outfit_key(items: list[dict]) -> frozenset:
+def around(items: list[dict], anchor: dict) -> list[dict]:
+    """The pieces that can be worn with `anchor` (which is always in the result, first): drops the ones that
+    would take its place (another dress for a dress, other shoes for shoes...) so the AI can't leave it out."""
+    cat = anchor["category"]
+    blouse, over = occasion.is_thin_blouse, occasion.goes_over_blouse
+
+    def fits(i: dict) -> bool:
+        c = i["category"]
+        if c == cat and c != "accessory":
+            # the one layering the user wears: a thin blouse under a short-sleeved dress or hoodie
+            return c == "top" and ((blouse(anchor) and over(i)) or (over(anchor) and blouse(i)))
+        if cat == "dress":
+            return c != "bottom" and (c != "top" or (over(anchor) and blouse(i)))
+        if cat == "top":
+            return c != "dress" or (blouse(anchor) and over(i))
+        if cat == "bottom":
+            return c != "dress"
+        if cat == "legwear":
+            return c != "bottom" or _bare_legs([i])
+        return True
+
+    rest = [i for i in items if i.get("id") != anchor.get("id") and (fits(i) or i.get("_pack_only"))]
+    clean = {k: v for k, v in anchor.items() if k != "_pack_only"}
+    return [clean] + rest
+
+
+def outfit_key(items: list[dict], anchor: str | None = None) -> frozenset:
     """What makes an outfit "new": its main clothes. Swapping only shoes, coat, tights or accessories
-    gives the same outfit."""
-    return frozenset(id_ for it in items if it.get("category") in MAIN_CLOTHES for id_ in [it.get("id")])
+    gives the same outfit. With an anchor (the piece every outfit must have) that piece doesn't count; when it
+    is the only main piece (a dress), the other pieces are what tells the outfits apart."""
+    ids = frozenset(it.get("id") for it in items if it.get("category") in MAIN_CLOTHES) - {anchor}
+    if anchor is not None and not ids:
+        ids = frozenset(it.get("id") for it in items) - {anchor}
+    return ids
 
 
-def _key(outfit: dict) -> frozenset:
-    return outfit_key(outfit["items"])
+def _key(outfit: dict, anchor: str | None = None) -> frozenset:
+    return outfit_key(outfit["items"], anchor)
 
 
 PLENTY = 6  # with at least this many tops (or bottoms) to choose from, one day's outfits must not share any
 
 
-def _repeats(items: list[dict], accepted: list[dict], wardrobe: list[dict], recent: set[frozenset]) -> list[str]:
+def _repeats(items: list[dict], accepted: list[dict], wardrobe: list[dict], recent: set[frozenset],
+             anchor: str | None = None) -> list[str]:
     """What makes this outfit too similar to the others of today, or to one suggested in the last days."""
     problems = []
-    used = {it["id"] for o in accepted for it in o["items"]}
+    used = {it["id"] for o in accepted for it in o["items"]} - {anchor}
     size = lambda cat: sum(i["category"] == cat for i in wardrobe)  # noqa: E731
     again = [_label(i) for i in items if i["id"] in used and (
         (i["category"] in ("top", "bottom") and size(i["category"]) >= PLENTY)
@@ -266,34 +318,38 @@ def _repeats(items: list[dict], accepted: list[dict], wardrobe: list[dict], rece
 
 def check_outfits(
     raw: dict, by_ref: dict[str, dict], weather: dict | None = None,
-    accepted: list[dict] | None = None, recent: set[frozenset] | None = None,
+    accepted: list[dict] | None = None, recent: set[frozenset] | None = None, anchor: str | None = None,
 ) -> tuple[list[dict], list[str], list[dict]]:
     """Split the model answer into:
     - valid outfits (structure + weather rules OK),
     - error messages (sent back to the model on retry),
     - outfits that are well-formed but break a weather, style or variety rule (used only as a last resort).
-    accepted: good outfits from an earlier attempt; recent: keys of outfits suggested in the last days."""
+    accepted: good outfits from an earlier attempt; recent: keys of outfits suggested in the last days;
+    anchor: id of the item every outfit must contain."""
     valid, errors, weather_bad = [], [], []
     outfits = raw.get("outfits") if isinstance(raw, dict) else None
     if not isinstance(outfits, list):
         return [], ['answer must be {"outfits": [...]}'], []
     wardrobe = [i for i in by_ref.values() if not i.get("_pack_only")]
     accepted = accepted or []
-    seen = {_key(o) for o in accepted}
+    seen = {_key(o, anchor) for o in accepted}
+    anchor_ref = next((r for r, it in by_ref.items() if anchor is not None and it.get("id") == anchor), None)
     for i, o in enumerate(outfits, start=1):
         outfit, problems = parse_outfit(o, by_ref, f"Outfit {len(valid) + 1}")
-        if outfit and _key(outfit) in seen:
+        if outfit and anchor_ref and anchor_ref not in outfit["refs"][: len(outfit["items"])]:
+            outfit, problems = None, [f"must include {anchor_ref} ({_label(by_ref[anchor_ref])})"]
+        if outfit and _key(outfit, anchor) in seen:
             outfit, problems = None, ["same top/bottom/dress as another outfit: change the clothes, not just accessories"]
         if not outfit:
             name = o.get("name", "") if isinstance(o, dict) else ""
             errors.append(f"outfit {i} ({name}): " + "; ".join(problems))
             continue
-        seen.add(_key(outfit))
+        seen.add(_key(outfit, anchor))
         if weather:
-            fix_legwear(outfit, weather, wardrobe)
-        rule_problems = weather_problems(outfit["items"], weather, wardrobe) if weather else []
+            fix_legwear(outfit, weather, wardrobe, anchor)
+        rule_problems = weather_problems(outfit["items"], weather, wardrobe, anchor) if weather else []
         rule_problems += occasion.style_problems(outfit["items"])
-        rule_problems += _repeats(outfit["items"], accepted + valid, wardrobe, recent or set())
+        rule_problems += _repeats(outfit["items"], accepted + valid, wardrobe, recent or set(), anchor)
         if rule_problems:
             errors.append(f"outfit {i} ({outfit['name']}): " + "; ".join(rule_problems))
             weather_bad.append(outfit)

@@ -5,7 +5,10 @@ nav("today");
 registerSW();
 
 const $ = (id) => document.getElementById(id);
-const today = new Date().toLocaleDateString("sv-SE"); // local YYYY-MM-DD
+const iso = (d) => d.toLocaleDateString("sv-SE"); // local YYYY-MM-DD
+const addDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return iso(d); };
+const today = iso(new Date());
+const PLAN_AHEAD = 15; // the forecast covers today + 15 days (same limit as the server)
 const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
@@ -17,9 +20,78 @@ const PRESETS = [
 ];
 
 let loc = store.get("loc", null); // {lat, lon, label} or {city}
-let slots = store.get("slots:" + today, null) ?? [];
+let day = today; // the day being planned (YYYY-MM-DD)
+let slots = [];
+let anchor = null; // the wardrobe piece every outfit must contain: {id, ...item}
+const anchorId = new URLSearchParams(location.search).get("item");
 
-$("date").textContent = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+// itinerary and outfits are kept per day; outfits built around a piece are kept apart from the day's own
+const outfitsKey = () => "outfits:" + day + (anchor ? ":" + anchor.id : "");
+const tipKey = () => "tip:" + day + (anchor ? ":" + anchor.id : "");
+
+// ---------- which day ----------
+const dateOf = (d) => new Date(d + "T12:00:00"); // noon: safe from DST edges
+const isToday = () => day === today;
+function dayName(d, style = "long") {
+  if (d === today) return "Today";
+  if (d === addDays(1)) return "Tomorrow";
+  return dateOf(d).toLocaleDateString("en-GB", { weekday: style, ...(style === "short" ? { day: "numeric" } : {}) });
+}
+
+function setDay(d) {
+  if (!d || d < today || d > addDays(PLAN_AHEAD)) {
+    $("pick").value = day;
+    return toast(`Pick a day from today to ${PLAN_AHEAD} days ahead`, true);
+  }
+  day = d;
+  $("title").textContent = dayName(d);
+  document.title = "Dulap · " + dayName(d);
+  $("date").textContent = dateOf(d).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+  $("dayHead").textContent = isToday() ? "Your day" : `Your plans for ${dayName(d)}`;
+  const off = [0, 1].find((n) => addDays(n) === d);
+  $("days").querySelectorAll("[data-off]").forEach((b) => b.classList.toggle("on", Number(b.dataset.off) === off));
+  $("pickChip").classList.toggle("on", off === undefined);
+  $("pickLabel").textContent = off === undefined
+    ? dateOf(d).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) : "Another day";
+  $("pick").value = d;
+  slots = store.get("slots:" + d, null) ?? [];
+  renderSlots();
+  showSaved();
+  loadWeather();
+}
+
+$("pick").min = today;
+$("pick").max = addDays(PLAN_AHEAD);
+$("days").querySelectorAll("[data-off]").forEach((b) => b.addEventListener("click", () => setDay(addDays(Number(b.dataset.off)))));
+$("pick").addEventListener("change", () => setDay($("pick").value || today));
+$("pick").addEventListener("click", () => { try { $("pick").showPicker(); } catch {} }); // desktop browsers
+
+// ---------- the chosen piece ----------
+async function loadAnchor() {
+  if (!anchorId) return;
+  try {
+    const items = await api("/api/items");
+    anchor = items.find((i) => i.id === anchorId) || null;
+  } catch (e) { return toast(e.message, true); }
+  if (!anchor) { clearAnchor(); return toast("This item is no longer in your wardrobe", true); }
+  $("anchorImg").src = anchor.cutout_url;
+  $("anchorName").textContent = [anchor.color, anchor.subcategory || anchor.category].filter(Boolean).join(" ");
+  $("anchor").classList.remove("hidden");
+  $("gen").innerHTML = GEN_LABEL();
+  if (!anchor.is_clean) toast("This piece is in the laundry. Mark it as washed in your wardrobe first.", true);
+  showSaved();
+}
+
+function clearAnchor() {
+  anchor = null;
+  $("anchor").classList.add("hidden");
+  history.replaceState(null, "", location.pathname);
+  $("gen").innerHTML = GEN_LABEL();
+  showSaved();
+}
+$("anchorClear").addEventListener("click", clearAnchor);
+
+const GEN_LABEL = () => (anchor ? "✨ Outfits with this piece" : "✨ Suggest outfits");
 
 // ---------- location + weather ----------
 function locQuery() {
@@ -30,22 +102,24 @@ function locQuery() {
 async function loadWeather() {
   const q = locQuery();
   if (!q) return;
-  const box = $("wx");
+  const box = $("wx"), forDay = day;
   box.classList.remove("hidden");
   box.innerHTML = `<div class="row"><div class="spinner"></div><span class="muted">Loading weather…</span></div>`;
   try {
-    const w = await api("/api/weather?" + q);
+    const w = await api("/api/weather?" + q + (isToday() ? "" : "&day=" + day));
+    if (forDay !== day) return; // the user picked another day meanwhile
     if (loc.city) { loc = { lat: w.lat, lon: w.lon, label: w.label }; store.set("loc", loc); }
     renderWeather(w);
   } catch (e) {
-    box.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
+    if (forDay === day) box.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
   }
 }
 
 function renderWeather(w) {
   const s = w.summary || {};
-  const nowH = new Date().getHours();
-  const cur = w.hours.find((r) => r.hour >= nowH) || w.hours[0] || {};
+  // today: the weather now; another day: its warmest moment and the usual sky
+  const nowH = isToday() ? new Date().getHours() : -1;
+  const cur = nowH >= 0 ? (w.hours.find((r) => r.hour >= nowH) || w.hours[0] || {}) : {};
   $("wx").innerHTML = `
     <div class="wx-head">
       <span class="wx-temp">${Math.round(cur.temp ?? s.temp_max)}°</span>
@@ -98,12 +172,12 @@ function tidyTime(text) {
   return out.join("-");
 }
 
-function saveSlots() { store.set("slots:" + today, slots); }
+function saveSlots() { store.set("slots:" + day, slots); }
 
 function renderSlots() {
   const box = $("slots");
   box.innerHTML = "";
-  if (!slots.length) box.append(h(`<p class="muted small" style="margin:0 0 8px">Add what you're doing today. Tap a suggestion or + Add.</p>`));
+  if (!slots.length) box.append(h(`<p class="muted small" style="margin:0 0 8px">Add what you're doing ${isToday() ? "today" : day === addDays(1) ? "tomorrow" : "on " + dayName(day)}. Tap a suggestion or + Add.</p>`));
   slots.forEach((s, i) => {
     const row = h(`<div class="slot">
       <input value="${esc(s.time)}" placeholder="09:00-17:00" inputmode="numeric" aria-label="Time">
@@ -133,6 +207,7 @@ function renderPresets() {
 // ---------- outfits ----------
 async function generate() {
   if (!loc) return toast("Set your location first (GPS or city)", true);
+  const forDay = day, key = outfitsKey(), tKey = tipKey();
   const btns = [$("gen"), $("regen")];
   btns.forEach((b) => (b.disabled = true));
   $("gen").innerHTML = `<div class="spinner"></div> Thinking…`;
@@ -141,29 +216,34 @@ async function generate() {
       ...(loc.lat != null ? { lat: loc.lat, lon: loc.lon } : { city: loc.city }),
       slots: slots.filter((s) => s.time || s.activity),
       note: $("note").value.trim(),
+      ...(isToday() ? {} : { day }),
+      ...(anchor ? { anchor_item_id: anchor.id } : {}),
     };
     const res = await api("/api/outfits/generate", { json: body });
+    store.set(key, res.outfits);
+    store.set(tKey, res.tip);
+    if (forDay !== day || key !== outfitsKey()) return toast(`Outfits for ${dayName(forDay)} are ready`);
     renderWeather(res.weather);
-    store.set("outfits:" + today, res.outfits);
-    store.set("tip:" + today, res.tip);
     renderOutfits(res.outfits);
     $("results").scrollIntoView({ behavior: "smooth" });
   } catch (e) {
     toast(e.message, true);
   } finally {
     btns.forEach((b) => (b.disabled = false));
-    $("gen").innerHTML = "✨ Suggest outfits";
+    $("gen").innerHTML = GEN_LABEL();
   }
 }
 
 function renderOutfits(outfits) {
   $("results").classList.remove("hidden");
-  const tip = store.get("tip:" + today, null);
+  const tip = store.get(tipKey(), null);
   $("tip").textContent = tip ? "🧥 " + tip : "";
   $("tip").classList.toggle("hidden", !tip);
   const cards = $("cards");
   cards.innerHTML = "";
-  outfits.forEach((o) => cards.append(outfitCard(o, { onChange: () => store.set("outfits:" + today, outfits) })));
+  const key = outfitsKey();
+  const opts = isToday() ? {} : { canWear: false, wearLabel: `📅 For ${dayName(day, "short")}` };
+  outfits.forEach((o) => cards.append(outfitCard(o, { ...opts, onChange: () => store.set(key, outfits) })));
 
   const dots = $("dots");
   dots.innerHTML = outfits.map((_, i) => `<span class="${i === 0 ? "on" : ""}"></span>`).join("");
@@ -176,8 +256,12 @@ function renderOutfits(outfits) {
 $("gen").addEventListener("click", generate);
 $("regen").addEventListener("click", generate);
 
+function showSaved() {
+  const saved = store.get(outfitsKey(), null);
+  if (saved?.length) renderOutfits(saved);
+  else $("results").classList.add("hidden");
+}
+
 renderPresets();
-renderSlots();
-if (loc) loadWeather();
-const saved = store.get("outfits:" + today, null);
-if (saved?.length) renderOutfits(saved);
+setDay(today);
+loadAnchor();

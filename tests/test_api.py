@@ -254,3 +254,67 @@ def test_sweep_removes_only_old_unreferenced_folders(monkeypatch):
     monkeypatch.setattr(db, "remove_files", lambda paths: removed.extend(paths))
     assert main.sweep_orphan_photos() == 1
     assert removed == ["items/orphan/photo.jpg", "items/orphan/cutout.png"]
+
+
+def test_generate_for_another_day(client, monkeypatch):
+    from datetime import date, timedelta
+    login(client)
+    day = date.today() + timedelta(days=3)
+    asked = []
+    monkeypatch.setattr(weather, "get_day", lambda lat=None, lon=None, city=None, day=None: (
+        asked.append(day) or {**WX, "date": day.isoformat()}))
+    prompts = []
+    monkeypatch.setattr(ai, "outfit_chat", lambda p, history=None: (prompts.append(p) or (
+        {"outfits": [{"name": "X", "items": ["i1", "i2", "i3"], "explanation": ""}]}, [])))
+    r = client.post("/api/outfits/generate", json={"city": "Bucharest", "day": day.isoformat()})
+    assert r.status_code == 200, r.text
+    assert asked == [day] and f"outfits for {day.isoformat()}" in prompts[0]
+    oid = r.json()["outfits"][0]["id"]
+    assert client.outfits[oid]["date"] == day.isoformat()  # saved for that day
+
+    w = client.get(f"/api/weather?city=Bucharest&day={day.isoformat()}")
+    assert w.status_code == 200 and w.json()["date"] == day.isoformat()
+    too_far = (date.today() + timedelta(days=20)).isoformat()
+    r = client.post("/api/outfits/generate", json={"city": "Bucharest", "day": too_far})
+    assert r.status_code == 400 and "days ahead" in r.json()["detail"]
+    past = (date.today() - timedelta(days=5)).isoformat()
+    assert client.get(f"/api/weather?city=X&day={past}").status_code == 400
+
+
+def test_generate_around_a_chosen_item(client, monkeypatch):
+    login(client)
+    dress = {**ITEMS[0], "id": "d", "category": "dress", "subcategory": "knit dress", "warmth_level": 4}
+    tights = {**ITEMS[0], "id": "t", "category": "legwear", "subcategory": "wool tights", "warmth_level": 5}
+    wardrobe = ITEMS + [dress, tights]
+    monkeypatch.setattr(db, "list_items", lambda category=None, clean=None: [dict(i) for i in wardrobe])
+    monkeypatch.setattr(db, "get_item", lambda iid: next((dict(i) for i in wardrobe if i["id"] == iid), None))
+    prompts = []
+
+    def fake_chat(prompt, history=None):
+        prompts.append(prompt)
+        lines = [ln.split("|") for ln in prompt.split("\n") if ln[:1] == "i" and "|" in ln]
+        ref = {cat: r for r, cat, *_ in lines}
+        assert "top" not in ref and "bottom" not in ref  # only what goes with a dress
+        return {"outfits": [
+            {"name": "One", "items": [ref["dress"], ref["shoes"], ref["legwear"]], "explanation": ""},
+            {"name": "Two", "items": [ref["dress"], ref["shoes"]], "explanation": ""},
+        ]}, []
+
+    monkeypatch.setattr(ai, "outfit_chat", fake_chat)
+    r = client.post("/api/outfits/generate", json={"city": "Bucharest", "anchor_item_id": "d"})
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert "MUST INCLUDE" in prompts[0] and data["anchor_item_id"] == "d"
+    assert all("d" in [i["id"] for i in o["items"]] for o in data["outfits"])
+
+    dirty = {**dress, "is_clean": False}
+    monkeypatch.setattr(db, "get_item", lambda iid: dirty)
+    r = client.post("/api/outfits/generate", json={"city": "Bucharest", "anchor_item_id": "d"})
+    assert r.status_code == 400 and "laundry" in r.json()["detail"]
+    monkeypatch.setattr(db, "get_item", lambda iid: None)
+    assert client.post("/api/outfits/generate", json={"city": "X", "anchor_item_id": "zz"}).status_code == 404
+    # tights with nothing to wear them with
+    monkeypatch.setattr(db, "list_items", lambda category=None, clean=None: [dict(i) for i in ITEMS + [tights]])
+    monkeypatch.setattr(db, "get_item", lambda iid: dict(tights))
+    r = client.post("/api/outfits/generate", json={"city": "X", "anchor_item_id": "t"})
+    assert r.status_code == 400 and "skirt" in r.json()["detail"]

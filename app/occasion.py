@@ -194,7 +194,7 @@ def _wished_words(note: str) -> set[str]:
     return {_RO_WORDS.get(w, w) for w in words} - _STOP
 
 
-def _wrong_for_weather(item: dict, summary: dict) -> bool:
+def wrong_for_weather(item: dict, summary: dict) -> bool:
     cat, warmth = item.get("category"), item.get("warmth_level") or 3
     feels_min, temp_max = summary.get("feels_min", summary.get("temp_min")), summary.get("temp_max")
     if temp_max is not None and temp_max >= 27 and cat != "shoes":
@@ -224,7 +224,7 @@ def shortlist(items: list[dict], code: str | None, sport: bool = False, summary:
 
     def rank(i: dict):
         wished = asked_for(i) or bool(_tokens(i.get("color") or "") & words)
-        return (not wished, _wrong_for_weather(i, summary), suggested.get(i["id"], 0) + bool(i.get("_recent")))
+        return (not wished, wrong_for_weather(i, summary), suggested.get(i["id"], 0) + bool(i.get("_recent")))
 
     has_separates = {"top", "bottom"} <= {i["category"] for i in items}
     out = []
@@ -242,7 +242,7 @@ def shortlist(items: list[dict], code: str | None, sport: bool = False, summary:
             light = [i for i in ok[limit:] if is_thin_blouse(i)][:LAYER_TOPS] if summary.get("feels_min", 99) < 8 else []
             chosen = ok[: limit - len(light)] + light
         if cat == "shoes":  # sandals or canvas shoes in winter only if there is nothing else
-            chosen = [i for i in chosen if not _wrong_for_weather(i, summary)] or chosen
+            chosen = [i for i in chosen if not wrong_for_weather(i, summary)] or chosen
         out += chosen
         if sport and cat in ("top", "bottom", "shoes"):
             have = {i["id"] for i in chosen}

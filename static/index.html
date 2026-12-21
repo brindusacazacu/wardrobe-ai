@@ -14,8 +14,20 @@
 </head>
 <body>
 <main>
-  <h1>Today</h1>
+  <h1 id="title">Today</h1>
   <p class="sub" id="date"></p>
+  <div class="chips day-pick" id="days">
+    <button class="chip" type="button" data-off="0">Today</button>
+    <button class="chip" type="button" data-off="1">Tomorrow</button>
+    <span class="chip date-chip" id="pickChip">📅 <span id="pickLabel">Another day</span>
+      <input type="date" id="pick" aria-label="Pick a day"></span>
+  </div>
+
+  <section class="card anchor hidden" id="anchor">
+    <img id="anchorImg" alt="">
+    <div class="grow"><span class="kicker">Outfits with</span><b id="anchorName"></b></div>
+    <button class="icon-btn" id="anchorClear" type="button" aria-label="Stop building outfits around this piece">×</button>
+  </section>
 
   <section class="card">
     <h2>Where are you?</h2>
@@ -27,7 +39,7 @@
   </section>
 
   <section class="card">
-    <h2>Your day</h2>
+    <h2 id="dayHead">Your day</h2>
     <div id="slots"></div>
     <div class="chips" id="presets" style="margin:6px 0 12px"></div>
     <input id="note" placeholder="Anything else? e.g. “feeling cold”, “something blue”">

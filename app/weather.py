@@ -175,6 +175,27 @@ def get_today(lat: float | None = None, lon: float | None = None, city: str | No
     }
 
 
+def get_day(lat: float | None = None, lon: float | None = None, city: str | None = None,
+            day: date | None = None) -> dict:
+    """Hourly forecast for one day: today when day is None, else a date up to FORECAST_DAYS_MAX - 1 days ahead.
+    The caller checks the range against the user's own "today" (the server may be in another time zone)."""
+    if day is None:
+        return get_today(lat, lon, city)
+    lat, lon, label = resolve_location(lat, lon, city)
+    fc = _fetch_range(FORECAST_URL, lat, lon, day, day, FORECAST_HOURLY)
+    rows = today_hours(fc, day.isoformat())
+    if not rows:
+        raise ValueError(f"No forecast for {day.isoformat()} yet. Pick a day within the next {FORECAST_DAYS_MAX - 1} days.")
+    return {
+        "lat": lat,
+        "lon": lon,
+        "label": label or f"{lat:.2f}, {lon:.2f}",
+        "date": day.isoformat(),
+        "hours": rows,
+        "summary": summarize(rows),
+    }
+
+
 # ---------- trips (several days) ----------
 
 FORECAST_HOURLY = "temperature_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,wind_speed_10m"

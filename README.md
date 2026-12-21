@@ -3,7 +3,8 @@
 A phone web app (PWA) that suggests what to wear each day, using photos of your own clothes, the weather forecast and your plans for the day.
 
 - **Add**: photograph a garment. The background is removed (U2-Net/silueta) and the AI fills in category, color, warmth, style and whether it's waterproof.
-- **Today**: GPS or a city name gives the hourly forecast (Open-Meteo). You list your activities, and the AI suggests 3 outfits from your clean clothes, shown as a collage. The plan sets the dress code (casual, office, elegant), and recently suggested clothes are avoided.
+- **Today**: GPS or a city name gives the hourly forecast (Open-Meteo). You list your activities, and the AI suggests 3 outfits from your clean clothes, shown as a collage. The plan sets the dress code (casual, office, elegant), and recently suggested clothes are avoided. Pick **Tomorrow** or any day in the next 15 days to plan ahead with that day's forecast.
+- **Suggest outfits with this**: open a piece in the Wardrobe and get outfits built around it.
 - **Trip**: a destination, start date and 1–14 days give one outfit per day (or a day + an evening outfit), planned in a single AI call to reuse pieces and keep the suitcase small, plus a packing list you can tick off. Days beyond the 16-day forecast use last year's weather for the same dates.
 - **Wear this today** counts the wears for each item and moves it to the laundry after *N* wears.
 

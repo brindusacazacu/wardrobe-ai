@@ -441,3 +441,118 @@ def test_one_top_except_blouse_under_short_sleeves():
     assert not ok("i3", "i10") and not ok("i2", "i9") and not ok("i8", "i11")
     table = outfits.wardrobe_table(compact)
     assert "|blouse" in table and "|over" in table
+
+
+# ---------- planning another day ----------
+
+def test_get_day_uses_that_days_forecast(monkeypatch):
+    from datetime import date, timedelta
+    calls = []
+
+    def fake_fetch(url, lat, lon, start, end, hourly):
+        calls.append((url, start, end))
+        days = [start - timedelta(days=1), start, start + timedelta(days=1)]  # neighbours must be ignored
+        times = [f"{d.isoformat()}T{h:02d}:00" for d in days for h in range(24)]
+        temps = [20.0 if t.startswith(start.isoformat()) else -5.0 for t in times]
+        n = len(times)
+        return {"hourly": {"time": times, "temperature_2m": temps, "apparent_temperature": temps,
+                           "precipitation_probability": [10] * n, "precipitation": [0.0] * n,
+                           "weather_code": [0] * n, "wind_speed_10m": [5.0] * n}}
+
+    monkeypatch.setattr(weather, "_fetch_range", fake_fetch)
+    d = weather.get_day(1.0, 2.0, None, date(2026, 12, 24))
+    assert calls == [(weather.FORECAST_URL, date(2026, 12, 24), date(2026, 12, 24))]
+    assert d["date"] == "2026-12-24" and d["hours"][0]["hour"] == 6 and len(d["hours"]) == 18
+    assert d["summary"]["temp_min"] == 20
+
+    monkeypatch.setattr(weather, "_fetch_range", lambda *a: {"hourly": {"time": []}})
+    try:
+        weather.get_day(1.0, 2.0, None, date(2026, 12, 24))
+        raise AssertionError("expected ValueError")
+    except ValueError as e:
+        assert "No forecast" in str(e)
+
+
+def test_prompt_names_the_day():
+    compact, _ = outfits.build_refs(WARDROBE)
+    p = outfits.build_outfit_prompt(compact, {"label": "X", "hours": []}, [], when="2026-12-24")
+    assert "outfits for 2026-12-24" in p and "MUST INCLUDE" not in p
+
+
+# ---------- outfits around one chosen piece ----------
+
+ANCHOR_W = [piece(1, "top", "sweater", ["casual"], 4), piece(2, "top", "turtleneck", ["casual"], 3),
+            piece(3, "top", "shirt", ["casual"], 2, notes="long sleeves"),
+            piece(4, "bottom", "jeans", ["casual"]), piece(5, "bottom", "midi skirt", ["casual"]),
+            piece(6, "bottom", "trousers", ["casual"]),
+            piece(7, "dress", "knit dress", ["casual"], 4), piece(8, "dress", "t-shirt dress", ["casual"], 2),
+            piece(9, "shoes", "boots", ["casual"], 4, waterproof=True), piece(10, "shoes", "sneakers", ["casual"]),
+            piece(11, "outerwear", "wool coat", ["casual"], 5), piece(12, "outerwear", "blazer", ["casual"]),
+            piece(13, "legwear", "wool tights", ["casual"], 5), piece(14, "accessory", "scarf", ["casual"])]
+
+
+def ids(items):
+    return {i["id"].split("-")[1] for i in items}
+
+
+def test_around_keeps_only_what_goes_with_the_piece():
+    by_id = {i["id"]: i for i in ANCHOR_W}
+    pick = lambda n: by_id[f"uuid-{n}"]  # noqa: E731
+    pool = outfits.around(ANCHOR_W, pick(1))  # sweater: no other tops, no dresses
+    assert pool[0]["id"] == "uuid-1" and ids(pool) == {"1", "4", "5", "6", "9", "10", "11", "12", "13", "14"}
+    pool = outfits.around(ANCHOR_W, pick(8))  # t-shirt dress: no bottoms, no other dress, a blouse may go under
+    assert ids(pool) == {"8", "2", "3", "9", "10", "11", "12", "13", "14"}  # thin turtleneck + shirt = blouses
+    pool = outfits.around(ANCHOR_W, pick(13))  # tights: only skirts and dresses below
+    assert {"4", "6"}.isdisjoint(ids(pool)) and {"5", "7", "8"} <= ids(pool)
+    pool = outfits.around(ANCHOR_W, pick(9))  # boots: no other shoes
+    assert "10" not in ids(pool)
+    pool = outfits.around(ANCHOR_W + [{**pick(10), "id": "uuid-99", "_pack_only": True}], {**pick(9), "_pack_only": True})
+    assert "_pack_only" not in pool[0] and "99" in ids(pool)  # sport pieces to pack stay
+
+
+def test_every_outfit_must_have_the_piece_and_may_reuse_it():
+    w = ANCHOR_W + [piece(20 + n, "bottom", "jeans", ["casual"]) for n in range(6)]
+    pool = outfits.around(w, ANCHOR_W[0])  # the sweater
+    compact, by_ref = outfits.build_refs(pool)
+    ref = next(r for r, it in by_ref.items() if it["id"] == "uuid-1")
+    jeans = [r for r, it in by_ref.items() if it["subcategory"] == "jeans"]
+    boots = next(r for r, it in by_ref.items() if it["subcategory"] == "boots")
+    coat = next(r for r, it in by_ref.items() if it["subcategory"] == "wool coat")
+    raw = {"outfits": [{"name": "A", "items": [ref, jeans[0], boots, coat]},
+                       {"name": "B", "items": [ref, jeans[1], boots, coat]}]}
+    cold = wx(2, 6, -1)
+    valid, errors, _ = outfits.check_outfits(raw, by_ref, cold, anchor="uuid-1")
+    assert [v["name"] for v in valid] == ["A", "B"] and errors == []  # the sweater in both is not a repeat
+    scarf = next(r for r, it in by_ref.items() if it["subcategory"] == "scarf")
+    valid, errors, _ = outfits.check_outfits(raw, by_ref, cold, anchor=by_ref[scarf]["id"])
+    assert valid == [] and "must include" in errors[0] and "scarf" in errors[0]
+    p = outfits.build_outfit_prompt(compact, {"label": "X", "hours": []}, [], anchor_ref=ref)
+    assert f"EVERY outfit must contain {ref}" in p
+
+
+def test_dress_anchor_outfits_differ_by_the_other_pieces():
+    dress = ANCHOR_W[7]  # t-shirt dress
+    a = [dress, ANCHOR_W[8]]
+    b = [dress, ANCHOR_W[9]]
+    assert outfits.outfit_key(a) == outfits.outfit_key(b)  # normally the same outfit
+    assert outfits.outfit_key(a, dress["id"]) != outfits.outfit_key(b, dress["id"])
+    coat = ANCHOR_W[10]
+    out = outfits.fill_up([{"items": a + [coat]}], [{"items": a + [coat]}, {"items": b + [coat]}], 3, dress["id"])
+    assert len(out) == 2  # the same coat doesn't make it the same outfit
+
+
+def test_weather_rules_the_chosen_piece_alone_breaks_are_forgiven():
+    hot = wx(24, 33, 24)
+    sweater, jeans, sneakers = ANCHOR_W[0], ANCHOR_W[3], ANCHOR_W[9]
+    look = [sweater, jeans, sneakers]
+    assert any("sweater" in p for p in outfits.weather_problems(look, hot, ANCHOR_W))
+    assert not any("sweater" in p for p in outfits.weather_problems(look, hot, ANCHOR_W, anchor=sweater["id"]))
+    blazer = ANCHOR_W[11]
+    cold = wx(2, 6, -1)
+    look = [sweater, jeans, ANCHOR_W[8], blazer]
+    assert any("coat" in p for p in outfits.weather_problems(look, cold, ANCHOR_W))
+    assert not any("coat" in p for p in outfits.weather_problems(look, cold, ANCHOR_W, anchor=blazer["id"]))
+    tights = ANCHOR_W[12]
+    o = {"items": [sweater, jeans, ANCHOR_W[8], tights]}
+    outfits.fix_legwear(o, cold, ANCHOR_W, anchor=tights["id"])
+    assert tights in o["items"]  # never dropped by the repair
