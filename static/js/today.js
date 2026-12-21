@@ -28,6 +28,7 @@ const anchorId = new URLSearchParams(location.search).get("item");
 // itinerary and outfits are kept per day; outfits built around a piece are kept apart from the day's own
 const outfitsKey = () => "outfits:" + day + (anchor ? ":" + anchor.id : "");
 const tipKey = () => "tip:" + day + (anchor ? ":" + anchor.id : "");
+const pickKey = () => "pick:" + day; // the outfit picked for that day, whichever list it came from
 
 // ---------- which day ----------
 const dateOf = (d) => new Date(d + "T12:00:00"); // noon: safe from DST edges
@@ -245,12 +246,34 @@ function renderOutfits(outfits) {
   $("tip").classList.toggle("hidden", !tip);
   const cards = $("cards");
   cards.innerHTML = "";
-  const key = outfitsKey();
-  const opts = isToday() ? {} : { canWear: false, wearLabel: `📅 For ${dayName(day, "short")}` };
-  outfits.forEach((o) => cards.append(outfitCard(o, { ...opts, onChange: () => store.set(key, outfits) })));
+  const key = outfitsKey(), pKey = pickKey(), when = dayName(day, "short");
+  const pick = store.get(pKey, null);
+  // the picked outfit comes first, even after Regenerate or when it was found with a chosen piece
+  const list = pick ? [pick, ...outfits.filter((o) => o.id !== pick.id)] : outfits;
+  const save = () => {
+    store.set(key, outfits);
+    if (pick) store.set(pKey, list[0]); // e.g. it was worn
+  };
+  list.forEach((o) => {
+    const opts = { kicker: o.id === pick?.id ? "⭐ Your pick" : "", onChange: save };
+    if (!isToday()) {
+      opts.pick = {
+        picked: o.id === pick?.id, label: `📌 Pick for ${when}`, pickedLabel: `✓ Picked for ${when}`,
+        onToggle: () => {
+          const on = store.get(pKey, null)?.id !== o.id;
+          store.set(pKey, on ? o : null);
+          toast(on ? `“${o.name}” is your outfit for ${when.replace(/^Tomorrow$/, "tomorrow")}` : "Pick removed");
+          renderOutfits(outfits); // move it first and mark it
+          return on;
+        },
+      };
+    }
+    cards.append(outfitCard(o, opts));
+  });
+  cards.scrollLeft = 0;
 
   const dots = $("dots");
-  dots.innerHTML = outfits.map((_, i) => `<span class="${i === 0 ? "on" : ""}"></span>`).join("");
+  dots.innerHTML = list.map((_, i) => `<span class="${i === 0 ? "on" : ""}"></span>`).join("");
   cards.onscroll = () => {
     const idx = Math.round(cards.scrollLeft / (cards.firstElementChild?.offsetWidth + 12 || 1));
     [...dots.children].forEach((d, i) => d.classList.toggle("on", i === idx));
@@ -261,8 +284,8 @@ $("gen").addEventListener("click", generate);
 $("regen").addEventListener("click", generate);
 
 function showSaved() {
-  const saved = store.get(outfitsKey(), null);
-  if (saved?.length) renderOutfits(saved);
+  const saved = store.get(outfitsKey(), null) ?? [];
+  if (saved.length || store.get(pickKey(), null)) renderOutfits(saved);
   else $("results").classList.add("hidden");
 }
 

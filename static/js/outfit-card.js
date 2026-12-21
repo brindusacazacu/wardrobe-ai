@@ -13,8 +13,11 @@ export function collage(items) {
  * - onChange(): called after o.worn changes (save it)
  * - kicker: small label above the name (e.g. "Evening")
  * - wearLabel: text of the wear button; canWear: false disables it (e.g. a future trip day)
+ * - pick: for a day ahead, the button picks the outfit for that day instead of wearing it:
+ *   { picked, label, pickedLabel, onToggle() } (onToggle returns whether it is picked now)
  */
-export function outfitCard(o, { onChange = () => {}, kicker = "", wearLabel = "👕 Wear this today", canWear = true } = {}) {
+export function outfitCard(o, { onChange = () => {}, kicker = "", wearLabel = "👕 Wear this today", canWear = true,
+                               pick = null } = {}) {
   const card = h(`<article class="card outfit">
       ${kicker ? `<span class="kicker">${esc(kicker)}</span>` : ""}
       <h3>${esc(o.name)}</h3>
@@ -27,6 +30,16 @@ export function outfitCard(o, { onChange = () => {}, kicker = "", wearLabel = "�
       </div></article>`);
 
   const wear = card.querySelector("[data-act=wear]");
+  if (pick) {
+    const show = (on) => {
+      wear.textContent = on ? pick.pickedLabel : pick.label;
+      wear.classList.toggle("primary", !on);
+      wear.classList.toggle("ghost", on);
+    };
+    show(pick.picked);
+    wear.addEventListener("click", () => show(pick.onToggle()));
+    return card;
+  }
   if (o.worn || !canWear) wear.disabled = true;
   wear.addEventListener("click", async () => {
     wear.disabled = true;
