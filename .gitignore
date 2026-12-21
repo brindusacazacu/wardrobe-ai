@@ -3,3 +3,6 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# my own clothes photos, not part of the app
+imagini-haine/
