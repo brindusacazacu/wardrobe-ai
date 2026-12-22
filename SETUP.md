@@ -147,6 +147,24 @@ This sends the code to GitHub. Render notices the push and redeploys the app aut
 
 ---
 
+## Outfit rules: colors and patterns
+
+The AI is told to follow these rules, and the app also checks them itself. If an outfit breaks one, the app sends it back to the AI with the reason and asks for another one.
+
+- **Patterns:** at most **one** patterned piece per outfit (striped, checked, dotted, floral, print). Everything else is solid, so no stripes with polka dots and no checks with flowers. Scarves, bags and shoes don't count.
+- **Colors that never go next to each other:** brown with blue (e.g. brown trousers + a blue top), red with pink, red with orange, red with green, orange with pink, orange with purple.
+- **How many colors:** neutrals (black, white, cream, beige, grey, navy, camel, brown, denim) plus at most **two** accent colors.
+- **Exceptions:**
+  - **Jeans** count as a neutral, so a brown sweater with jeans is fine.
+  - **Coats and shoes** are left out of the brown + blue rule: a camel coat over navy or brown boots with navy are classics.
+  - **Muted shades** (olive, sage, khaki, dusty pink...) don't clash.
+
+Colors are recognised from the words in each piece's **Color** field, in English or Romanian. A color the app doesn't know (e.g. "teal") isn't checked. When you tag clothes with polka dots, pick the **dotted** pattern.
+
+To change the rules: the text the AI reads is rule 7 in `app/prompts.py`. The check in code is in `app/occasion.py`: `_CLASHES` lists the color pairs, `MAX_ACCENTS` sets the number of accent colors, and `_FAMILIES` lists the color words.
+
+---
+
 ## Troubleshooting
 
 | Problem | Fix |
@@ -167,4 +185,5 @@ This sends the code to GitHub. Render notices the push and redeploys the app aut
 | Your keys (cloud) | Render → dulap service → **Environment** |
 | Database tables, photos | Supabase dashboard → Table Editor / Storage |
 | Styling rules the AI follows | `app/prompts.py` (`OUTFIT_RULES`) |
+| Style rules checked in code (colors, patterns, hoodie + blazer) | `app/occasion.py` (`style_problems`) |
 | All settings | `.env.example` (with explanations) |
