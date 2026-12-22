@@ -144,12 +144,94 @@ def warm_coats(items: list[dict], feels_min: float) -> list[dict]:
 
 def style_problems(items: list[dict]) -> list[str]:
     """Combinations that never work, whatever the occasion."""
+    return _hoodie_problems(items) + pattern_problems(items) + color_problems(items)
+
+
+def _hoodie_problems(items: list[dict]) -> list[str]:
     if not any(is_hoodie(i) for i in items):
         return []
     bad = [i for i in items if is_tailored(i) or (
         i.get("category") == "outerwear"
         and (_has(r"\bfur gilet|gilet|\bfur vest", _sub(i)) or "casual" not in (i.get("styles") or ["casual"])))]
     return [f"a hoodie does not go with: {', '.join(_sub(i) or i['category'] for i in bad)}"] if bad else []
+
+
+# ---------- colors and patterns ----------
+
+_CLOTHES = ("top", "bottom", "dress", "outerwear", "legwear")  # shoes and accessories may carry a pattern or accent
+_SIDE_BY_SIDE = ("top", "bottom", "dress", "legwear")  # a camel coat over navy, or brown boots with navy, are classics
+_PLAIN = ("solid", "other", "")  # "other" = lace, texture...: not a pattern that fights another
+
+# a muted word wins: "olive green" or "dusty pink" sit with the neutrals
+_MUTED = r"\b(olive|sage|khaki|army|mint|blush|nude|dusty|powder|camel|tan|beige|taupe|sand|cream|ivory)\b"
+_FAMILIES = {
+    "brown": r"\b(brown|chocolate|coffee|mocha|chestnut|espresso|cognac|maro)\b",
+    "blue": r"\b(blue|navy|cobalt|azure|indigo|royal|albastr\w*|bleumarin)\b",
+    "red": r"\b(red|scarlet|crimson|cherry|ros(u|ie))\b",
+    "pink": r"\b(pink|fuchsia|magenta|roz)\b",
+    "orange": r"\b(orange|rust|terracotta|portocal\w*)\b",
+    "green": r"\b(green|emerald|lime|kelly|verde)\b",
+    "purple": r"\b(purple|violet|lilac|lavender|plum|mov)\b",
+    "yellow": r"\b(yellow|mustard|lemon|galben\w*)\b",
+}
+# never side by side: two colors of the same family stay fine (navy + light blue)
+_CLASHES = [("brown", "blue"), ("red", "pink"), ("red", "orange"), ("red", "green"),
+            ("orange", "pink"), ("orange", "purple")]
+_NEUTRAL_FAMILIES = {"brown"}  # brown and navy don't count as accent colors
+_NEUTRAL_SHADES = r"\b(navy|bleumarin|denim)\b"
+MAX_ACCENTS = 2
+
+
+def _is_denim(item: dict) -> bool:
+    """Jeans and chambray are a neutral: a brown sweater with jeans is fine."""
+    return _has(r"jean|denim|chambray", _describe(item))
+
+
+def color_families(item: dict) -> set[str]:
+    text = _norm(item.get("color") or "")
+    parts = [p for p in re.split(r",|/|&|\band\b|\bwith\b|\bsi\b|\bcu\b", text) if p.strip()]
+    return {fam for p in parts if not _has(_MUTED, p) for fam, rx in _FAMILIES.items() if _has(rx, p)}
+
+
+def _accents(item: dict) -> set[str]:
+    if _is_denim(item):
+        return set()
+    text = _norm(item.get("color") or "")
+    fams = color_families(item) - _NEUTRAL_FAMILIES
+    if "blue" in fams and _has(_NEUTRAL_SHADES, text) and not _has(r"\b(cobalt|royal|azure|light|sky|baby)\b", text):
+        fams.discard("blue")
+    return fams
+
+
+def _name(item: dict) -> str:
+    return " ".join(x for x in (item.get("color"), _sub(item) or item.get("category")) if x)
+
+
+def pattern_problems(items: list[dict]) -> list[str]:
+    """One patterned piece per outfit: stripes with dots, checks with flowers... always fight."""
+    loud = [i for i in items if i.get("category") in _CLOTHES and (i.get("pattern") or "solid") not in _PLAIN]
+    if len(loud) < 2:
+        return []
+    what = ", ".join(f"{i['pattern']} {_sub(i) or i['category']}" for i in loud)
+    return [f"patterns clash ({what}): keep ONE patterned piece, the others solid"]
+
+
+def color_problems(items: list[dict]) -> list[str]:
+    """Colors that fight when worn next to each other (brown with blue, red with pink...), and too many accents."""
+    problems = []
+    near = [i for i in items if i.get("category") in _SIDE_BY_SIDE]
+    for n, a in enumerate(near):
+        for b in near[n + 1:]:
+            fa = color_families(a) - ({"blue"} if _is_denim(a) else set())
+            fb = color_families(b) - ({"blue"} if _is_denim(b) else set())
+            for x, y in _CLASHES:
+                if (x in fa and y in fb) or (y in fa and x in fb):
+                    problems.append(f"{x} and {y} clash: {_name(a)} with {_name(b)}")
+                    break
+    accents = set().union(*(_accents(i) for i in items if i.get("category") in _CLOTHES))
+    if len(accents) > MAX_ACCENTS:
+        problems.append(f"too many colors ({', '.join(sorted(accents))}): neutrals + at most {MAX_ACCENTS} accent colors")
+    return problems
 
 
 def suits(item: dict, code: str | None) -> bool:

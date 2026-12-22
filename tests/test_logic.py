@@ -410,6 +410,39 @@ def test_hoodie_clashes_with_blazer_and_fur_gilet():
     assert not occasion.style_problems([hoodie, piece(2, "outerwear", "parka", ["casual"])])
 
 
+def test_patterns_do_not_mix():
+    striped = piece(1, "top", "t-shirt", ["casual"], pattern="striped")
+    dotted = piece(2, "bottom", "skirt", ["casual"], pattern="dotted")
+    plain = piece(3, "bottom", "jeans", ["casual"])
+    assert occasion.style_problems([striped, dotted])
+    assert not occasion.style_problems([striped, plain])
+    assert not occasion.style_problems([striped, piece(4, "accessory", "scarf", ["casual"], pattern="checked")])
+
+
+def test_clashing_colors():
+    brown_trousers = piece(1, "bottom", "trousers", ["casual"], color="dark brown")
+    assert occasion.style_problems([brown_trousers, piece(2, "top", "sweater", ["casual"], color="light blue")])
+    assert occasion.style_problems([piece(3, "top", "shirt", ["casual"], color="red"),
+                                    piece(4, "bottom", "skirt", ["casual"], color="hot pink")])
+    # jeans are a neutral, a camel coat over navy is a classic, muted shades are not the bright ones
+    assert not occasion.style_problems([piece(5, "top", "sweater", ["casual"], color="brown"),
+                                        piece(6, "bottom", "jeans", ["casual"], color="blue")])
+    assert not occasion.style_problems([brown_trousers, piece(7, "top", "shirt", ["casual"], color="cream"),
+                                        piece(8, "outerwear", "coat", ["casual"], color="navy")])
+    assert not occasion.style_problems([piece(9, "top", "shirt", ["casual"], color="red"),
+                                        piece(10, "bottom", "trousers", ["casual"], color="olive green")])
+    assert not occasion.style_problems([piece(11, "top", "shirt", ["casual"], color="navy and white"),
+                                        piece(12, "bottom", "trousers", ["casual"], color="light blue")])
+
+
+def test_at_most_two_accent_colors():
+    look = [piece(1, "top", "shirt", ["casual"], color="yellow"), piece(2, "bottom", "skirt", ["casual"], color="green"),
+            piece(3, "outerwear", "jacket", ["casual"], color="purple")]
+    assert any("too many colors" in p for p in occasion.style_problems(look))
+    look[2] = piece(3, "outerwear", "jacket", ["casual"], color="black")
+    assert not occasion.style_problems(look)
+
+
 def test_outfits_must_not_share_tops_or_repeat_recent_ones():
     w = [piece(n, "top", "sweater", ["casual"]) for n in range(6)]
     w += [piece(10 + n, "bottom", "jeans", ["casual"]) for n in range(6)] + [piece(20, "shoes", "boots", ["casual"])]

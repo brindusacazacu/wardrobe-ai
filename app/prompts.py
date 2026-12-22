@@ -7,7 +7,7 @@ TAG_USER = """Describe the main clothing item in this photo. Return JSON with ex
   "subcategory": short noun, e.g. "t-shirt", "shirt", "sweater", "hoodie", "jeans", "chinos", "skirt", "skort",
                  "blazer", "trench coat", "puffer jacket", "sneakers", "ankle boots", "tights", "knee socks", "scarf", "bag",
   "color": main color(s) in plain English, e.g. "navy", "cream and black",
-  "pattern": "solid" | "striped" | "checked" | "floral" | "print" | "other",
+  "pattern": "solid" | "striped" | "checked" | "dotted" | "floral" | "print" | "other",
   "warmth_level": integer 1-5 (1 = very light summer piece, 3 = mid-season, 5 = heavy winter piece),
   "styles": array with one or more of "casual", "office", "sport", "elegant",
   "waterproof": true only if clearly rain-proof (rain jacket, rubber/leather boots, trench),
@@ -54,7 +54,13 @@ OUTFIT_RULES = """Rules:
 6. SPORT / GYM / SWIMMING: don't dress the whole day for the gym. Build the outfit for the rest of the
    day and put the clean sport pieces to bring along in "pack" (e.g. sport top, leggings, sneakers).
    Items flagged "pack_only" may ONLY go in "pack". "pack" must not repeat items already in "items". Leave "pack" empty when nothing needs packing.
-7. Colors must work together (neutrals + max one or two accent colors; avoid clashing patterns).
+7. COLORS AND PATTERNS, common sense:
+   - Neutrals (black, white, cream, beige, grey, navy, camel, brown, denim) + at most TWO accent colors.
+   - ONE patterned piece per outfit (striped, checked, dotted, floral, print); everything else solid.
+     Never stripes with dots, checks with flowers, or two prints together.
+   - Never put next to each other: brown with blue (e.g. brown trousers + blue top; jeans are fine),
+     red with pink, red with orange, red with green, orange with pink, orange with purple.
+   - A patterned piece looks best with solids that repeat one of its colors.
    Describe colors exactly as listed in the wardrobe.
    Never combine a hoodie with a blazer, tweed or a fur gilet.
 8. Avoid items with the "recent" flag unless there is no alternative.
